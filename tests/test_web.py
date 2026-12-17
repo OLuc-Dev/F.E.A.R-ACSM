@@ -56,6 +56,8 @@ class FakeBrain:
         text: str,
         speaker: str = "user",
         user: object | None = None,
+        *,
+        visual_attention: object | None = None,
         screen: bytes | None = None,
     ) -> StreamSession:
         self.last_user = user
@@ -245,9 +247,13 @@ def test_command_passes_optional_visual_attention(client: TestClient, path: str)
             self.attention = visual_attention
             return await super().process_command(text, speaker, user)
 
-        async def open_stream(self, text, speaker="user", user=None, *, visual_attention=None):
+        async def open_stream(
+            self, text, speaker="user", user=None, *, visual_attention=None, screen=None
+        ):
             self.attention = visual_attention
-            return await super().open_stream(text, speaker, user)
+            return await super().open_stream(
+                text, speaker, user, visual_attention=visual_attention, screen=screen
+            )
 
     brain = AttentionBrain()
     app.dependency_overrides[get_brain] = lambda: brain
