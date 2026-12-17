@@ -25,6 +25,7 @@ const userNoKey: AuthUser = {
   has_openrouter_key: false,
   chat_model: "",
   persona_mode: "",
+  depth_mode: "",
 };
 
 describe("AuthPanel", () => {

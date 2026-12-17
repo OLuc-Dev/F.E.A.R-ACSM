@@ -69,6 +69,8 @@ interface Options {
   hold: boolean;
   /** What was said, once transcribed. */
   onTranscript: (text: string) => void;
+  /** The person talked over F.E.A.R.: cut the reply and listen (barge-in). */
+  onBargeIn?: () => void;
   /** Something worth telling the person (the microphone couldn't open). */
   onNotice?: (message: string) => void;
   /** Injected in tests. */
@@ -85,6 +87,7 @@ export function useContinuousListening({
   active,
   hold,
   onTranscript,
+  onBargeIn,
   onNotice,
   transcribe = transcribeAudio,
   openMicrophone = openContinuousMicrophone,
@@ -102,8 +105,8 @@ export function useContinuousListening({
   const awaitingRef = useRef(false);
   const holdRef = useRef(hold);
   holdRef.current = hold;
-  const callbacks = useRef({ onTranscript, onNotice, transcribe });
-  callbacks.current = { onTranscript, onNotice, transcribe };
+  const callbacks = useRef({ onTranscript, onBargeIn, onNotice, transcribe });
+  callbacks.current = { onTranscript, onBargeIn, onNotice, transcribe };
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const graceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // When a click or key woke a microphone that was waiting for one.
@@ -119,7 +122,7 @@ export function useContinuousListening({
   const listenAgain = useCallback(() => {
     clearTimeout(resumeTimer.current);
     const mic = micRef.current;
-    if (!mic || stateRef.current === "transcribing") return;
+    if (!mic || stateRef.current === "transcribing" || stateRef.current === "hearing") return;
     if (holdRef.current || awaitingRef.current) {
       mic.pause();
       set("waiting");
@@ -202,7 +205,18 @@ export function useContinuousListening({
     try {
       mic = await openMicrophone({
         onSpeech: () => {
-          if (gen === micGenRef.current && stateRef.current === "listening") set("hearing");
+          if (
+            gen === micGenRef.current &&
+            (stateRef.current === "listening" || stateRef.current === "waiting")
+          )
+            set("hearing");
+        },
+        onBargeIn: () => {
+          if (gen !== micGenRef.current) return;
+          // The interrupted answer no longer owns the floor.
+          awaitingRef.current = false;
+          clearTimeout(graceTimer.current);
+          callbacks.current.onBargeIn?.();
         },
         onSentence: (audio) => void handleSentence(audio, gen),
         onQuiet: () => {

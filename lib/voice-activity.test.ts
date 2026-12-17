@@ -4,6 +4,7 @@ import {
   type ActivityOutcome,
   type ListenMode,
   type SegmentEvent,
+  BargeInDetector,
   SpeechActivity,
   SpeechSegmenter,
 } from "@/lib/voice-activity";
@@ -223,5 +224,54 @@ describe("SpeechSegmenter (always listening)", () => {
     expect(segmenter.speaking).toBe(true);
     segmenter.reset(); // F.E.A.R. started talking: whatever it was, it's dropped
     expect(segmenter.speaking).toBe(false);
+  });
+});
+
+describe("BargeInDetector", () => {
+  function feed(segments: [number, number][], detector = new BargeInDetector()) {
+    let t = 0;
+    let firedAt: number | null = null;
+    for (const [ms, rms] of segments) {
+      for (let elapsed = 0; elapsed < ms; elapsed += TICK, t += TICK) {
+        if (detector.update(t, rms) && firedAt === null) firedAt = t;
+      }
+    }
+    return firedAt;
+  }
+
+  it("fires on a loud sustained voice talking over F.E.A.R.", () => {
+    expect(
+      feed([
+        [1000, 0.02],
+        [1000, 0.2],
+      ]),
+    ).not.toBeNull();
+  });
+
+  it("ignores F.E.A.R.'s own echo and short noises", () => {
+    expect(feed([[5000, 0.05]])).toBeNull(); // echo-level, however long
+    expect(
+      feed([
+        [150, 0.3],
+        [2000, ROOM],
+      ]),
+    ).toBeNull(); // a cough
+  });
+
+  it("tolerates the dip between words and fires only once", () => {
+    const detector = new BargeInDetector();
+    expect(
+      feed(
+        [
+          [200, 0.2],
+          [100, ROOM],
+          [300, 0.2],
+        ],
+        detector,
+      ),
+    ).not.toBeNull();
+    expect(feed([[1000, 0.2]], detector)).toBeNull();
+    detector.reset();
+    expect(feed([[1000, 0.2]], detector)).not.toBeNull();
   });
 });

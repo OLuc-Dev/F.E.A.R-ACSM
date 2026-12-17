@@ -68,6 +68,15 @@ const MODE_META: Record<string, { label: string; desc: string }> = {
   cirurgico: { label: "Cirúrgico", desc: "Sem teatro. Diagnóstico, decisão, ação." },
 };
 
+const DEPTH_META: Record<string, { label: string; desc: string }> = {
+  direto: { label: "Direto", desc: "Respostas curtas sempre. Sem monólogo." },
+  adaptativo: {
+    label: "Adaptativo",
+    desc: "Curto no simples, fundo no complexo. “Explica melhor” expande.",
+  },
+  profundo: { label: "Profundo", desc: "Desenvolve as respostas, do jeito complexo." },
+};
+
 type StatusFlag = "openrouter" | "memory" | "spotify" | "music" | "obsidian" | "voice" | "calendar";
 
 const INTEGRATIONS: { key: StatusFlag; label: string; hint: string }[] = IS_DESKTOP
@@ -278,6 +287,7 @@ export function SettingsPanel({
   const sources = data?.sources ?? [];
   const unavailable = data !== null && !data.available;
   const modes = config?.persona_modes ?? ["equilibrio", "sombrio", "cirurgico"];
+  const depthModes = config?.depth_modes ?? ["direto", "adaptativo", "profundo"];
 
   return (
     <AnimatePresence>
@@ -479,6 +489,44 @@ export function SettingsPanel({
                             );
                           })}
                         </div>
+                      </section>
+
+                      {/* Reply depth */}
+                      <section className="space-y-2">
+                        <SectionLabel icon={<Sparkles className="size-3.5" />}>
+                          Profundidade das respostas
+                        </SectionLabel>
+                        <div className="grid gap-1.5">
+                          {depthModes.map((mode) => {
+                            const meta = DEPTH_META[mode] ?? { label: mode, desc: "" };
+                            const active = (config?.depth_mode ?? "adaptativo") === mode;
+                            return (
+                              <button
+                                key={mode}
+                                onClick={() => void applyConfig({ depth_mode: mode })}
+                                disabled={busy}
+                                className={`tap rounded-xl border p-3 text-left disabled:opacity-50 ${
+                                  active
+                                    ? "border-brand/40 bg-brand/[0.08]"
+                                    : "border-overlay/10 bg-overlay/[0.025] hover:bg-overlay/[0.04]"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span
+                                    className={`text-sm font-medium ${active ? "text-brand" : "text-foreground/90"}`}
+                                  >
+                                    {meta.label}
+                                  </span>
+                                  {active && <Check className="size-4 text-brand" />}
+                                </div>
+                                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{meta.desc}</p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="text-xs leading-5 text-muted-foreground">
+                          Também dá pra trocar falando: “modo direto”, “modo profundo” ou “modo adaptativo”.
+                        </p>
                       </section>
 
                       {/* Voice */}

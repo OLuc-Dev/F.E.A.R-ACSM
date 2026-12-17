@@ -4,7 +4,7 @@
 // is kept except while someone talks, and sentences go only to this app's own
 // backend, which transcribes them on this machine.
 
-import { LISTEN_TUNING, SpeechSegmenter } from "@/lib/voice-activity";
+import { BargeInDetector, LISTEN_TUNING, SpeechSegmenter } from "@/lib/voice-activity";
 
 export interface ContinuousMicrophone {
   /** Loudness right now (RMS, 0–1). */
@@ -19,6 +19,8 @@ export interface ContinuousMicrophone {
 export interface MicrophoneHandlers {
   /** Someone started talking. */
   onSpeech(): void;
+  /** They talked over F.E.A.R. while it was speaking: stop and listen. */
+  onBargeIn?(): void;
   /** They finished: what they said, as WAV. */
   onSentence(audio: Blob): void;
   /** What seemed like speech was too short to be any (a cough, a click). */
@@ -104,6 +106,7 @@ function loudness(block: Float32Array): number {
 
 export const openContinuousMicrophone: ContinuousMicrophoneFactory = async ({
   onSpeech,
+  onBargeIn,
   onSentence,
   onQuiet,
   onLost,
@@ -141,6 +144,7 @@ export const openContinuousMicrophone: ContinuousMicrophoneFactory = async ({
     const rate = context.sampleRate;
     const prerollSamples = (rate * LISTEN_TUNING.prerollMs) / 1000;
     const segmenter = new SpeechSegmenter();
+    const bargeIn = new BargeInDetector();
     let preroll: Float32Array[] = [];
     let sentence: Float32Array[] | null = null;
     let paused = false;
@@ -151,7 +155,26 @@ export const openContinuousMicrophone: ContinuousMicrophoneFactory = async ({
       const block = event.data;
       t += (block.length / rate) * 1000;
       level = loudness(block);
-      if (paused) return;
+      if (paused) {
+        // F.E.A.R. is talking, but the microphone still watches for the
+        // person talking over it. The pre-roll keeps the interruption's
+        // first syllables, so nothing said while cutting in is lost.
+        preroll.push(block);
+        let kept = preroll.reduce((total, chunk) => total + chunk.length, 0);
+        while (preroll.length > 1 && kept - preroll[0].length >= prerollSamples) {
+          kept -= preroll[0].length;
+          preroll.shift();
+        }
+        segmenter.update(t, level);
+        if (bargeIn.update(t, level)) {
+          paused = false;
+          sentence = preroll;
+          preroll = [];
+          onBargeIn?.();
+          onSpeech();
+        }
+        return;
+      }
       const outcome = segmenter.update(t, level);
       if (sentence) {
         sentence.push(block);
@@ -187,9 +210,11 @@ export const openContinuousMicrophone: ContinuousMicrophoneFactory = async ({
         sentence = null;
         preroll = [];
         segmenter.reset();
+        bargeIn.reset();
       },
       resume() {
         paused = false;
+        bargeIn.reset();
       },
       close() {
         if (closed) return;

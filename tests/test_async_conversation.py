@@ -76,8 +76,10 @@ class FakeClient:
         self.stream_pieces: list[str] = ["F.E.A.", "R. ", "aqui."]
         self.calls: list[dict] = []
 
-        async def create(*, model, messages, stream=False):
-            self.calls.append({"model": model, "messages": messages, "stream": stream})
+        async def create(*, model, messages, stream=False, max_tokens=None):
+            self.calls.append(
+                {"model": model, "messages": messages, "stream": stream, "max_tokens": max_tokens}
+            )
             if stream:
 
                 async def gen():
@@ -838,7 +840,7 @@ async def test_stream_skips_chunks_without_choices() -> None:
     # indexing them used to raise and cut the reply after the first piece.
     client = FakeClient()
 
-    async def create(*, model, messages, stream=False):
+    async def create(*, model, messages, stream=False, max_tokens=None):
         async def gen():
             for piece in ["F.E.A.", None, "R."]:
                 if piece is None:
@@ -876,7 +878,7 @@ class ModelsClient:
     def __init__(self, outcomes: dict[str, Exception | str]) -> None:
         self.tried: list[str] = []
 
-        async def create(*, model, messages, stream=False):
+        async def create(*, model, messages, stream=False, max_tokens=None):
             self.tried.append(model)
             outcome = outcomes.get(model, "Aqui é o F.E.A.R.")
             if isinstance(outcome, Exception):
@@ -1078,7 +1080,7 @@ class VisionClient(LocalModelsClient):
         self.sent: list[list[dict]] = []
         create = self.chat.completions.create
 
-        async def recording(*, model, messages, stream=False):
+        async def recording(*, model, messages, stream=False, max_tokens=None):
             self.sent.append(messages)
             return await create(model=model, messages=messages, stream=stream)
 
@@ -1122,3 +1124,83 @@ async def test_the_commentator_speaks_only_when_its_worth_it() -> None:
     brain = _local_brain(LOCAL, None, local)
     assert await brain.comment_on_screen(b"jpeg") == "Tem um baú escondido à direita."
     assert local.sent[-1][-1]["images"] == ["anBlZw=="]
+
+
+# --- Adaptive reply depth: no more monologues over simple questions ---
+
+
+def _depth_brain(reply: str, **settings_kwargs) -> tuple[AsyncConversationalBrain, FakeClient]:
+    brain = AsyncConversationalBrain(
+        settings=Settings(openrouter_chat_model="m", ollama_url="", **settings_kwargs),
+        memory=FakeMemory(),  # type: ignore[arg-type]
+    )
+    fake = FakeClient(reply=reply)
+    brain.client = fake  # type: ignore[assignment]
+    return brain, fake
+
+
+@pytest.mark.asyncio
+async def test_a_simple_question_gets_a_short_budget_and_a_trimmed_reply() -> None:
+    brain, fake = _depth_brain(
+        "Hoje é quinta-feira. Amanhã é sexta. Depois vem o sábado. E então o domingo."
+    )
+    result = await brain.process_command("Que dia é hoje?", "Lucas")
+    assert result.reply == "Hoje é quinta-feira. Amanhã é sexta."
+    assert fake.calls[-1]["max_tokens"] <= 90
+    system = fake.calls[-1]["messages"][0]["content"]
+    assert "FACTUAL" in system
+
+
+@pytest.mark.asyncio
+async def test_a_spoken_reply_gets_a_smaller_budget_than_a_written_one() -> None:
+    brain, fake = _depth_brain("Tudo certo por aqui, e com você?")
+    await brain.process_command("Oi, tudo bem?", "Lucas")
+    written = fake.calls[-1]["max_tokens"]
+    await brain.process_command("Oi, tudo bem?", "Lucas", spoken=True)
+    assert fake.calls[-1]["max_tokens"] < written
+
+
+@pytest.mark.asyncio
+async def test_streaming_stops_at_the_sentence_budget() -> None:
+    brain, fake = _depth_brain("ok")
+    fake.stream_pieces = ["Hoje é quinta. ", "Amanhã é sexta. ", "Depois sábado. ", "E domingo."]
+    session = await brain.open_stream("Que dia é hoje?", "Lucas")
+    reply = "".join([chunk async for chunk in session.stream])
+    assert reply.strip() == "Hoje é quinta. Amanhã é sexta."
+    assert fake.calls[-1]["max_tokens"] <= 90
+
+
+@pytest.mark.asyncio
+async def test_mode_command_switches_without_calling_a_model() -> None:
+    brain, fake = _depth_brain("resposta longa que não deveria vir")
+    result = await brain.process_command("modo direto", "Lucas")
+    assert result.depth_mode_changed == "direto"
+    assert "Modo direto" in result.reply
+    assert fake.calls == []
+
+    # The live mode now caps even a complex question.
+    await brain.process_command(
+        "Compare a arquitetura de microsserviços com a de um monolito modular", "Lucas"
+    )
+    assert fake.calls[-1]["max_tokens"] <= 140
+
+
+@pytest.mark.asyncio
+async def test_explica_melhor_expands_the_previous_reply() -> None:
+    brain, fake = _depth_brain("Resposta curta.")
+    await brain.process_command("O que é um compilador?", "Lucas")
+    await brain.process_command("explica melhor", "Lucas")
+    last_user = fake.calls[-1]["messages"][-1]["content"]
+    assert "Expanda e aprofunde a sua resposta anterior" in last_user
+    assert fake.calls[-1]["max_tokens"] >= 1000
+
+
+@pytest.mark.asyncio
+async def test_models_route_by_depth_when_configured() -> None:
+    brain, fake = _depth_brain("ok", fast_chat_model="fast/model", deep_chat_model="deep/model")
+    await brain.process_command("Que dia é hoje?", "Lucas")
+    assert fake.calls[-1]["model"] == "fast/model"
+    await brain.process_command(
+        "Compare a arquitetura de microsserviços com a de um monolito modular", "Lucas"
+    )
+    assert fake.calls[-1]["model"] == "deep/model"

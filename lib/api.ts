@@ -89,6 +89,8 @@ export interface ConfigResponse {
   model_available?: boolean | null;
   persona_mode: string;
   persona_modes: string[];
+  depth_mode: string;
+  depth_modes: string[];
 }
 
 /** A model F.E.A.R. can talk with, as OpenRouter lists it now. */
@@ -149,6 +151,7 @@ export interface PullProgress {
 export interface ConfigUpdate {
   model?: string;
   persona_mode?: string;
+  depth_mode?: string;
 }
 
 export class ApiError extends Error {
@@ -465,6 +468,7 @@ export interface AuthUser {
   has_openrouter_key: boolean;
   chat_model: string;
   persona_mode: string;
+  depth_mode: string;
 }
 
 export interface AuthResponse {

@@ -18,6 +18,14 @@ from fear.attention import (
     attention_observation,
     fresh_visual_attention,
 )
+from fear.brain.depth import (
+    DEFAULT_DEPTH_MODE,
+    DEPTH_MODES,
+    DepthPlan,
+    parse_depth_mode_command,
+    plan_reply,
+    trim_to_budget,
+)
 from fear.brain.local_models import RECOMMENDED_LOCAL_MODEL, Ollama, is_local, local_id, local_tag
 from fear.brain.models import (
     EMPTY_REPLY,
@@ -129,6 +137,9 @@ class CommandResponse:
     reply: str
     speaker: str
     remembered: bool
+    # Set when the turn was a depth-mode command ("modo direto"): the caller
+    # persists it for the signed-in user; "" when nothing changed.
+    depth_mode_changed: str = ""
 
 
 @dataclass(slots=True)
@@ -144,6 +155,7 @@ class UserContext:
     api_key: str = ""
     chat_model: str = ""
     persona_mode: str = ""
+    depth_mode: str = ""
     # Only the machine's owner may drive its music or read its calendar.
     is_owner: bool = False
 
@@ -161,6 +173,7 @@ class StreamSession:
 
     consulted_memory_ids: list[str]
     stream: AsyncIterator[str]
+    depth_mode_changed: str = ""
 
 
 async def _single_chunk(text: str) -> AsyncIterator[str]:
@@ -210,6 +223,11 @@ class AsyncConversationalBrain:
             if settings.persona_mode in PERSONA_MODES
             else DEFAULT_PERSONA_MODE
         )
+        # Live depth mode for single-user runs, seeded like the persona mode;
+        # signed-in users carry their own persisted choice instead.
+        self._depth_mode = (
+            settings.depth_mode if settings.depth_mode in DEPTH_MODES else DEFAULT_DEPTH_MODE
+        )
         self._max_history_turns = max(0, settings.max_history_turns)
         # Rolling per-speaker dialogue window, so F.E.A.R. follows a conversation
         # across turns instead of treating every message as standalone. LRU-bounded.
@@ -255,6 +273,59 @@ class AsyncConversationalBrain:
         self._evict_lru(self._clients_by_key, _MAX_CLIENTS)
         return cached
 
+    def _depth_mode_for(self, user: UserContext | None) -> str:
+        if user and user.depth_mode in DEPTH_MODES:
+            return user.depth_mode
+        return self._depth_mode
+
+    def _model_for_depth(self, chosen: str, plan: DepthPlan) -> str:
+        """Route by depth when configured: fast model for light turns, strong
+        model for deep ones; otherwise the chosen model answers everything."""
+        if plan.depth in ("factual", "conversa") and self.settings.fast_chat_model:
+            return self.settings.fast_chat_model
+        if plan.depth in ("complexa", "detalhe") and self.settings.deep_chat_model:
+            return self.settings.deep_chat_model
+        return chosen
+
+    def _plan(
+        self, text: str, history_key: str, user: UserContext | None, spoken: bool
+    ) -> DepthPlan:
+        has_previous = any(turn["role"] == "assistant" for turn in self._history_for(history_key))
+        return plan_reply(
+            text, mode=self._depth_mode_for(user), spoken=spoken, has_previous=has_previous
+        )
+
+    @staticmethod
+    def _effective_text(text: str, plan: DepthPlan) -> str:
+        """What the model is actually asked; an expand request names its job."""
+        if not plan.expand:
+            return text
+        return (
+            "Expanda e aprofunde a sua resposta anterior sobre o assunto em "
+            "conversa, sem repetir o que já foi dito e sem recomeçar do zero. "
+            f"(Pedido do usuário: {text})"
+        )
+
+    def _depth_command_reply(
+        self, text: str, speaker: str, history_key: str, user: UserContext | None
+    ) -> CommandResponse | None:
+        """Handle "modo direto/profundo/adaptativo" without calling a model."""
+        mode = parse_depth_mode_command(text)
+        if mode is None:
+            return None
+        if user is None:
+            self._depth_mode = mode
+        replies = {
+            "direto": "Modo direto. Respostas curtas, sem enrolação.",
+            "adaptativo": "Modo adaptativo. Curto no simples, fundo no complexo.",
+            "profundo": "Modo profundo. Vou desenvolver as respostas.",
+        }
+        reply = replies[mode]
+        self._record_turn(history_key, text, reply)
+        return CommandResponse(
+            reply=reply, speaker=speaker, remembered=False, depth_mode_changed=mode
+        )
+
     async def process_command(
         self,
         user_text: str,
@@ -262,6 +333,7 @@ class AsyncConversationalBrain:
         user: UserContext | None = None,
         *,
         visual_attention: VisualAttention | None = None,
+        spoken: bool = False,
     ) -> CommandResponse:
         """Process one memory-aware command without blocking the event loop."""
         clean_text = user_text.strip()
@@ -270,13 +342,18 @@ class AsyncConversationalBrain:
         if not clean_text:
             return CommandResponse(reply="", speaker=clean_speaker, remembered=False)
 
-        model = user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
-        candidates = await self._candidates(model, self._client_for(user))
-        persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
-        # Memory scope + history key: isolated per user when logged in, shared
-        # (by speaker) otherwise.
         scope = user.user_id if user else ""
         history_key = user.user_id if user else clean_speaker
+        depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
+        if depth_reply is not None:
+            return depth_reply
+        plan = self._plan(clean_text, history_key, user, spoken)
+        chosen = (
+            user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
+        )
+        model = self._model_for_depth(chosen, plan)
+        candidates = await self._candidates(model, self._client_for(user))
+        persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
 
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
@@ -321,7 +398,7 @@ class AsyncConversationalBrain:
         visual_attention = fresh_visual_attention(visual_attention)
         messages = self._build_messages(
             clean_speaker,
-            clean_text,
+            self._effective_text(clean_text, plan),
             speaker_facts,
             related_memories,
             general_memories,
@@ -330,9 +407,14 @@ class AsyncConversationalBrain:
             history_key=history_key,
             persona_mode=persona_mode,
             visual_attention=visual_attention,
+            depth_directive=plan.budget.directive,
         )
 
-        reply, failed = await self._complete(candidates, model, messages)
+        reply, failed = await self._complete(
+            candidates, model, messages, max_tokens=plan.budget.max_tokens
+        )
+        if not failed:
+            reply = trim_to_budget(reply, plan.budget)
 
         await self._remember(clean_text, clean_speaker, "conversation", scope)
         # A response can quote screen content. Keep that response out of persistent
@@ -363,6 +445,7 @@ class AsyncConversationalBrain:
         *,
         visual_attention: VisualAttention | None = None,
         screen: bytes | None = None,
+        spoken: bool = False,
     ) -> StreamSession:
         """Prepare a streamed reply and expose the memory ids consulted for it.
 
@@ -379,15 +462,24 @@ class AsyncConversationalBrain:
         if not clean_text:
             return StreamSession([], _no_chunks())
 
-        model = user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
+        scope = user.user_id if user else ""
+        history_key = user.user_id if user else clean_speaker
+        depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
+        if depth_reply is not None:
+            return StreamSession(
+                [], _single_chunk(depth_reply.reply), depth_reply.depth_mode_changed
+            )
+        plan = self._plan(clean_text, history_key, user, spoken)
+        chosen = (
+            user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
+        )
+        model = self._model_for_depth(chosen, plan)
         candidates = (
             await self._candidates(model, self._client_for(user))
             if screen is None
             else await self._vision_candidates(model)
         )
         persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
-        scope = user.user_id if user else ""
-        history_key = user.user_id if user else clean_speaker
 
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
@@ -436,7 +528,7 @@ class AsyncConversationalBrain:
         visual_attention = fresh_visual_attention(visual_attention)
         messages = self._build_messages(
             clean_speaker,
-            clean_text,
+            self._effective_text(clean_text, plan),
             speaker_facts,
             related_memories,
             general_memories,
@@ -445,6 +537,7 @@ class AsyncConversationalBrain:
             history_key=history_key,
             persona_mode=persona_mode,
             visual_attention=visual_attention,
+            depth_directive=plan.budget.directive,
         )
         if screen is not None:
             _show_screen(messages, screen)
@@ -465,6 +558,7 @@ class AsyncConversationalBrain:
                         model=candidate,
                         messages=cast(Any, messages),
                         stream=True,
+                        max_tokens=plan.budget.max_tokens,
                     )
                     async for chunk in stream:
                         # OpenRouter interleaves chunks with no choices (keep-alives,
@@ -472,9 +566,19 @@ class AsyncConversationalBrain:
                         if not chunk.choices:
                             continue
                         delta = chunk.choices[0].delta.content
-                        if delta:
-                            parts.append(delta)
-                            yield delta
+                        if not delta:
+                            continue
+                        # Sentence-budget gate: once the reply has said its
+                        # budgeted sentences, nothing more goes out, even if
+                        # the model keeps talking past its token ceiling.
+                        allowed = trim_to_budget("".join(parts) + delta, plan.budget)
+                        already = len("".join(parts))
+                        if len(allowed) > already:
+                            piece = allowed[already:]
+                            parts.append(piece)
+                            yield piece
+                        if len(allowed) < already + len(delta):
+                            break
                 except Exception as error:
                     if parts:
                         logger.warning("Model %s cut its reply short: %s", candidate, error)
@@ -544,8 +648,8 @@ class AsyncConversationalBrain:
             {"role": "user", "content": "O que está na minha tela agora?"},
         ]
         _show_screen(messages, screen)
-        reply, failed = await self._complete(candidates, model, messages)
-        remark = reply.strip()
+        reply, failed = await self._complete(candidates, model, messages, max_tokens=90)
+        remark = trim_to_budget(reply.strip(), plan_reply("que horas são?").budget)
         if failed or not remark or _QUIET.match(remark):
             return ""
         return remark
@@ -572,7 +676,12 @@ class AsyncConversationalBrain:
             blocked.add(is_local(model))
 
     async def _complete(
-        self, candidates: list[tuple[str, Any]], chosen: str, messages: list[dict[str, str]]
+        self,
+        candidates: list[tuple[str, Any]],
+        chosen: str,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
     ) -> tuple[str, bool]:
         """A reply from the chosen model, or the next one that answers; otherwise, in
         plain words, why none did. Returns the text and whether it's that explanation."""
@@ -586,6 +695,7 @@ class AsyncConversationalBrain:
                     model=candidate,
                     # Plain role/content dicts; cast past the client's TypedDict param.
                     messages=cast(Any, messages),
+                    max_tokens=max_tokens,
                 )
                 reply = response.choices[0].message.content or ""
             except Exception as error:
@@ -641,6 +751,7 @@ class AsyncConversationalBrain:
         history_key: str | None = None,
         persona_mode: str | None = None,
         visual_attention: VisualAttention | None = None,
+        depth_directive: str = "",
     ) -> list[dict[str, str]]:
         """Assemble system(persona + memory) + rolling history + the new user message."""
         context = self._build_context(
@@ -659,6 +770,8 @@ class AsyncConversationalBrain:
             "Context F.E.A.R. can draw on (do not read it back verbatim):\n"
             f"{context}"
         )
+        if depth_directive:
+            system_content += f"\n\n{depth_directive}"
         visual_attention = fresh_visual_attention(visual_attention)
         if visual_attention is not None:
             system_content += f"\n\n{VISUAL_ATTENTION_DIRECTIVE}"
