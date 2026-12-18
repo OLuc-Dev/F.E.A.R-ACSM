@@ -10,6 +10,7 @@ import {
   isBlankMessage,
 } from "@/lib/chat-helpers";
 import { primeSpeech, SentenceSplitter, type Speaker, startSpeaking, stopSpeaking } from "@/lib/speech";
+import type { VisualAttention } from "@/lib/visual-attention";
 
 export type Role = "user" | "fear" | "system";
 export type Status = "online" | "listening" | "thinking" | "speaking" | "error";
@@ -153,7 +154,7 @@ export function useConversation() {
     async (
       text: string,
       speaker: string,
-      options: { speak?: boolean; look?: boolean } = {},
+      options: { speak?: boolean; look?: boolean; visualAttention?: VisualAttention | null } = {},
     ): Promise<boolean> => {
       const trimmed = text.trim();
       // Guard on a ref, not `isBusy`: state updates a render late, so two fast
@@ -203,6 +204,7 @@ export function useConversation() {
             // Spoken replies get a smaller depth budget on the backend.
             speak: Boolean(voice),
             ...(options.look ? { look: true } : {}),
+            ...(options.visualAttention ? { visual_attention: options.visualAttention } : {}),
           },
           (chunk) => {
             arm(); // a token arrived — reset the stall timer

@@ -28,7 +28,7 @@ export interface AttentionTarget {
 }
 
 export interface VisualAttention {
-  source: "webcam-calibrated" | "pointer-test";
+  source: "webcam-calibrated" | "pointer-test" | "mouse-dwell" | "gaze-mouse-fusion";
   coordinate_space: "viewport-css-pixels";
   x: number;
   y: number;

@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 
 import { AuthPanel } from "@/components/ui/auth-panel";
+import { GazeCalibration, GazeIndicator } from "@/components/ui/gaze-overlay";
 import { type GestureFeedback, GesturePanel } from "@/components/ui/gesture-panel";
 import { ListeningButton, LISTENING_LABELS, PAUSED_LABEL } from "@/components/ui/listening-button";
 import { MicButton } from "@/components/ui/mic-button";
@@ -55,6 +56,14 @@ import {
   useScreenCommentator,
 } from "@/lib/screen-watch";
 import { humanizeError } from "@/lib/chat-helpers";
+import {
+  InterruptionBudget,
+  loadProactiveMode,
+  nextProactiveMode,
+  type ProactiveMode,
+  saveProactiveMode,
+} from "@/lib/gaze";
+import { type GazeMode, loadGazeMode, nextGazeMode, saveGazeMode, useGaze } from "@/lib/use-gaze";
 import type { GestureCommand } from "@/lib/hand-gestures";
 import { accountInitial, accountName, keyStatusLabel } from "@/lib/identity";
 import { fade, springSnappy, springSoft } from "@/lib/motion";
@@ -100,7 +109,7 @@ const fearApps: DockApp[] = [
   { id: "gestures", name: "Gestos", icon: <Hand className="h-full w-full text-amber-200" /> },
   {
     id: "attention",
-    name: "Olhar (experimental)",
+    name: "Olhar: desligado → mouse → olho",
     icon: <Crosshair className="h-full w-full text-cyan-200" />,
   },
   { id: "memory", name: "Memória", icon: <Brain className="h-full w-full text-violet-200" /> },
@@ -328,9 +337,16 @@ export default function HomePage() {
   // F.E.A.R. seeing the screen: with what you ask, or also by itself.
   const [screenMode, setScreenMode] = useState<ScreenMode>("off");
   useEffect(() => setScreenMode(loadScreenMode()), []);
+  const sharedBudgetRef = useRef(new InterruptionBudget());
+  const remarkRef = useRef<(remark: string) => void>(() => undefined);
+  const gazeAttentionRef = useRef<() => import("@/lib/visual-attention").VisualAttention | null>(() => null);
   const sendSpoken = (spoken: string) => {
     const look = screenMode !== "off" && Boolean(systemStatus?.screen);
-    void send(spoken, speaker, { speak: true, look }).then((sent) => {
+    void send(spoken, speaker, {
+      speak: true,
+      look,
+      visualAttention: gazeAttentionRef.current(),
+    }).then((sent) => {
       if (!sent) notify(STILL_ANSWERING);
     });
   };
@@ -368,7 +384,7 @@ export default function HomePage() {
       continuous.state === "hearing" ||
       continuous.state === "transcribing",
     glance: commentOnScreen,
-    onRemark: (remark) => startSpeaking().say(remark),
+    onRemark: (remark) => remarkRef.current(remark),
   });
   // Presence: the webcam notices you sit down and get up; back after a while,
   // F.E.A.R. waves and says hello — unless it's busy talking or you are.
@@ -391,6 +407,94 @@ export default function HomePage() {
   useEffect(() => {
     if (presence.error) notify(presence.error);
   }, [presence.error]);
+
+  // Gaze: mouse dwell, or the webcam eye fused with the mouse. Interest and
+  // confusion may earn a proactive remark, paid from an interruption budget
+  // (cooldown + hourly cap, never while either side talks). Looking at
+  // F.E.A.R. itself for a second wakes its listening.
+  const [gazeMode, setGazeMode] = useState<GazeMode>("off");
+  useEffect(() => setGazeMode(loadGazeMode()), []);
+  const [proactiveMode, setProactiveMode] = useState<ProactiveMode>("sussurro");
+  useEffect(() => setProactiveMode(loadProactiveMode()), []);
+  const budgetRef = sharedBudgetRef;
+  const gazeHoldRef = useRef(false);
+  gazeHoldRef.current =
+    isBusy ||
+    speaking ||
+    voice.state !== "idle" ||
+    continuous.state === "hearing" ||
+    continuous.state === "transcribing";
+  const proactiveRef = useRef(proactiveMode);
+  proactiveRef.current = proactiveMode;
+  const deliverRemark = (remark: string) => {
+    if (proactiveRef.current === "fala") startSpeaking().say(remark);
+    else if (proactiveRef.current === "sussurro") notify(remark);
+  };
+  remarkRef.current = (remark: string) => {
+    if (proactiveRef.current === "silencioso") return;
+    const now = performance.now();
+    if (!budgetRef.current.mayInterrupt(now, gazeHoldRef.current)) return;
+    budgetRef.current.spend(now);
+    deliverRemark(remark);
+  };
+  const gaze = useGaze({
+    mode: gazeMode,
+    visible: pageVisible,
+    onInterest: () => {
+      if (proactiveRef.current === "silencioso") return;
+      const now = performance.now();
+      if (!budgetRef.current.mayInterrupt(now, gazeHoldRef.current)) return;
+      budgetRef.current.spend(now);
+      if (systemStatus?.screen) {
+        // Interest earns one glance at the screen, outside the timer.
+        void commentOnScreen(new AbortController().signal)
+          .then((remark) => {
+            if (remark.trim()) deliverRemark(remark.trim());
+          })
+          .catch(() => undefined);
+      } else {
+        deliverRemark("Notei seu foco aí. Quer que eu olhe isso com você?");
+      }
+    },
+    onConfusion: () => {
+      if (proactiveRef.current === "silencioso") return;
+      const now = performance.now();
+      if (!budgetRef.current.mayInterrupt(now, gazeHoldRef.current)) return;
+      budgetRef.current.spend(now);
+      deliverRemark("Parece que você travou em algo aí. Quer que eu olhe?");
+    },
+    onEyeContact: () => {
+      setListenPaused(false);
+      if (canTalk && !listensAlways && voice.state === "idle" && !isBusy) {
+        void voice.start("auto");
+      }
+      notify("Tô aqui. Pode falar.");
+    },
+    panelRect: () => {
+      const panel = document.querySelector("[data-fear-panel]");
+      if (!panel) return null;
+      const rect = panel.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    },
+    onPoint: (point) => {
+      // The robot's eyes follow yours (hand gestures still override while on).
+      if (!gesturesOn) gazeRef.current = point;
+    },
+    onNotice: notify,
+  });
+  gazeAttentionRef.current = gaze.attention;
+  const cycleGaze = () => {
+    const next = nextGazeMode(gazeMode);
+    saveGazeMode(next);
+    setGazeMode(next);
+    notify(
+      next === "off"
+        ? "Olhar desligado."
+        : next === "mouse"
+          ? "Olhar pelo mouse: paro de narrar, só comento quando vale a pena."
+          : "Olhar pelo olho + mouse: a câmera abre só nesta página, e só coordenadas saem daqui.",
+    );
+  };
   const toggleListening = () => {
     // The click that woke a microphone waiting for one isn't also a pause.
     if (continuous.state === "blocked" || continuous.justWoken()) return;
@@ -736,13 +840,30 @@ export default function HomePage() {
 
   const overlays = (
     <>
+      <GazeIndicator
+        mode={gazeMode}
+        cameraOn={gaze.cameraOn}
+        errorPx={gaze.errorPx}
+        needsCalibration={gaze.needsCalibration}
+        proactive={proactiveMode}
+        onCycleProactive={() => {
+          const next = nextProactiveMode(proactiveMode);
+          saveProactiveMode(next);
+          setProactiveMode(next);
+        }}
+        onCalibrate={gaze.startCalibration}
+        onTurnOff={() => {
+          saveGazeMode("off");
+          setGazeMode("off");
+        }}
+      />
+      {gaze.calibration && <GazeCalibration state={gaze.calibration} onCancel={gaze.cancelCalibration} />}
       <MacOSDock
         apps={fearApps}
         onAppClick={(appId) => {
           if (appId === "memory") openSettings("memoria");
           else if (appId === "gestures") setGestures(!gesturesOn);
-          else if (appId === "attention")
-            window.location.assign(IS_DESKTOP ? "/attention.html" : "/attention");
+          else if (appId === "attention") cycleGaze();
           else if (appId === "voice" && canTalk) {
             if (listensAlways) toggleListening();
             else if (voice.state === "idle") void voice.start("auto");
@@ -757,6 +878,7 @@ export default function HomePage() {
           ...(gesturesOn ? ["gestures"] : []),
           ...(presenceOn ? ["presence"] : []),
           ...(screenMode !== "off" ? ["screen"] : []),
+          ...(gazeMode !== "off" ? ["attention"] : []),
         ]}
         className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2"
       />
@@ -1192,7 +1314,7 @@ export default function HomePage() {
                 header orb already carries the state. Frameless — no panel — so
                 the core emanates into the column instead of sitting in a box. */}
             {isDesktop && (
-              <div className="relative lg:h-[44vh]">
+              <div className="relative lg:h-[44vh]" data-fear-panel>
                 {/* Amber floor: the core's light spilling past the frame into the
                     deck, so the presence reads as energy, not a black rectangle. */}
                 <div
