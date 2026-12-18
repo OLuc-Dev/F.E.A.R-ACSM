@@ -171,3 +171,52 @@ export class SpeechSegmenter {
     return "end";
   }
 }
+
+// --- barge-in ------------------------------------------------------------------
+
+export const BARGE_IN_TUNING = {
+  /** Louder than F.E.A.R.'s own echo through the speakers should ever be. */
+  minLevel: 0.09,
+  /** Sustained this long: a cough or a cup doesn't cut him off, a voice does. */
+  sustainMs: 320,
+  /** A dip between words this short doesn't restart the count. */
+  gapMs: 140,
+} as const;
+
+/**
+ * Detects the person talking over F.E.A.R. while it speaks (barge-in), so it
+ * can stop and listen instead of finishing its monologue. Deliberately much
+ * stricter than ordinary speech detection: the microphone hears F.E.A.R.'s
+ * own voice through the speakers, and only a loud, sustained voice — with
+ * echo cancellation already on — counts as an interruption.
+ */
+export class BargeInDetector {
+  private last: number | null = null;
+  private loudFor = 0;
+  private quietFor = 0;
+  private fired = false;
+
+  reset(): void {
+    this.last = null;
+    this.loudFor = 0;
+    this.quietFor = 0;
+    this.fired = false;
+  }
+
+  /** True exactly once, when the interruption is confirmed. */
+  update(t: number, rms: number): boolean {
+    const dt = this.last === null ? 0 : Math.max(0, t - this.last);
+    this.last = t;
+    if (this.fired) return false;
+    if (rms >= BARGE_IN_TUNING.minLevel) {
+      this.loudFor += dt;
+      this.quietFor = 0;
+    } else {
+      this.quietFor += dt;
+      if (this.quietFor > BARGE_IN_TUNING.gapMs) this.loudFor = 0;
+    }
+    if (this.loudFor < BARGE_IN_TUNING.sustainMs) return false;
+    this.fired = true;
+    return true;
+  }
+}

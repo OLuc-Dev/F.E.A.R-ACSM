@@ -46,9 +46,16 @@ class FakeBrain:
         self.consulted_ids: list[str] = []
 
     async def process_command(
-        self, text: str, speaker: str = "user", user: object | None = None
+        self,
+        text: str,
+        speaker: str = "user",
+        user: object | None = None,
+        *,
+        visual_attention: object | None = None,
+        spoken: bool = False,
     ) -> CommandResponse:
         self.last_user = user
+        self.last_spoken = spoken
         return CommandResponse(reply=f"echo: {text}", speaker=speaker, remembered=True)
 
     async def open_stream(
@@ -59,9 +66,11 @@ class FakeBrain:
         *,
         visual_attention: object | None = None,
         screen: bytes | None = None,
+        spoken: bool = False,
     ) -> StreamSession:
         self.last_user = user
         self.last_screen = screen
+        self.last_spoken = spoken
 
         async def _tokens() -> AsyncIterator[str]:
             for piece in ["parte 1 ", "parte 2"]:
@@ -243,16 +252,32 @@ def test_command_passes_optional_visual_attention(client: TestClient, path: str)
     class AttentionBrain(FakeBrain):
         attention: VisualAttention | None = None
 
-        async def process_command(self, text, speaker="user", user=None, *, visual_attention=None):
+        async def process_command(
+            self, text, speaker="user", user=None, *, visual_attention=None, spoken=False
+        ):
             self.attention = visual_attention
-            return await super().process_command(text, speaker, user)
+            return await super().process_command(
+                text, speaker, user, visual_attention=visual_attention, spoken=spoken
+            )
 
         async def open_stream(
-            self, text, speaker="user", user=None, *, visual_attention=None, screen=None
+            self,
+            text,
+            speaker="user",
+            user=None,
+            *,
+            visual_attention=None,
+            screen=None,
+            spoken=False,
         ):
             self.attention = visual_attention
             return await super().open_stream(
-                text, speaker, user, visual_attention=visual_attention, screen=screen
+                text,
+                speaker,
+                user,
+                visual_attention=visual_attention,
+                screen=screen,
+                spoken=spoken,
             )
 
     brain = AttentionBrain()
@@ -714,6 +739,8 @@ def test_config_get(client: TestClient) -> None:
     body = response.json()
     assert body["persona_mode"] == "equilibrio"  # default until the user changes it
     assert "sombrio" in body["persona_modes"]
+    assert body["depth_mode"] == "adaptativo"
+    assert body["depth_modes"] == ["direto", "adaptativo", "profundo"]
     assert body["model_default"]
 
 
@@ -721,22 +748,26 @@ def test_config_set_model_and_mode_persists_per_user(client: TestClient) -> None
     _, headers = _register(client)
     response = client.post(
         "/config",
-        json={"model": "deepseek/deepseek-chat", "persona_mode": "sombrio"},
+        json={"model": "deepseek/deepseek-chat", "persona_mode": "sombrio", "depth_mode": "direto"},
         headers=headers,
     )
     assert response.status_code == 200
     body = response.json()
     assert body["model"] == "deepseek/deepseek-chat"
     assert body["persona_mode"] == "sombrio"
+    assert body["depth_mode"] == "direto"
     # The choice is saved on the account: a fresh read returns it.
     reread = client.get("/config", headers=headers).json()
     assert reread["model"] == "deepseek/deepseek-chat"
     assert reread["persona_mode"] == "sombrio"
+    assert reread["depth_mode"] == "direto"
 
 
 def test_config_rejects_invalid_mode(client: TestClient) -> None:
     _, headers = _register(client)
     response = client.post("/config", json={"persona_mode": "caotico"}, headers=headers)
+    assert response.status_code == 422
+    response = client.post("/config", json={"depth_mode": "infinito"}, headers=headers)
     assert response.status_code == 422
 
 

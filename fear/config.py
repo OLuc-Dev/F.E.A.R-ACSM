@@ -88,6 +88,14 @@ class Settings(BaseSettings):
     # Permanent default persona mode: equilibrio | sombrio | cirurgico. The settings
     # panel can switch it live for the session; this is the value restored on restart.
     persona_mode: str = Field("equilibrio", validation_alias="FEAR_PERSONA_MODE")
+    # How deep replies go by default: direto | adaptativo | profundo. The
+    # settings panel and voice commands ("modo direto") switch it per user.
+    depth_mode: str = Field("adaptativo", validation_alias="FEAR_DEPTH_MODE")
+    # Optional model routing by depth (empty: the chosen model answers all).
+    # A fast/cheap/local model for factual+conversation turns, a stronger one
+    # for complex+detail turns. Nothing is spent unless these are set.
+    fast_chat_model: str = Field("", validation_alias="FEAR_FAST_CHAT_MODEL")
+    deep_chat_model: str = Field("", validation_alias="FEAR_DEEP_CHAT_MODEL")
     max_history_turns: int = Field(12, validation_alias="FEAR_MAX_HISTORY_TURNS", ge=0)
 
     spotify_scope: str = (

@@ -23,6 +23,7 @@ class User:
     created_at: float
     chat_model: str = ""
     persona_mode: str = ""
+    depth_mode: str = ""
     has_openrouter_key: bool = False
     # Bumped to revoke every existing session for this user (logout-everywhere).
     token_version: int = 1
@@ -63,6 +64,7 @@ class UserStore:
                     openrouter_key TEXT NOT NULL DEFAULT '',
                     chat_model TEXT NOT NULL DEFAULT '',
                     persona_mode TEXT NOT NULL DEFAULT '',
+                    depth_mode TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     token_version INTEGER NOT NULL DEFAULT 1
                 )
@@ -73,6 +75,10 @@ class UserStore:
             if "token_version" not in columns:
                 self._conn.execute(
                     "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+                )
+            if "depth_mode" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE users ADD COLUMN depth_mode TEXT NOT NULL DEFAULT ''"
                 )
             self._conn.commit()
 
@@ -159,9 +165,14 @@ class UserStore:
             return ""
 
     def set_preferences(
-        self, user_id: str, *, chat_model: str | None = None, persona_mode: str | None = None
+        self,
+        user_id: str,
+        *,
+        chat_model: str | None = None,
+        persona_mode: str | None = None,
+        depth_mode: str | None = None,
     ) -> None:
-        """Persist a user's model / persona-mode choices (skips None fields)."""
+        """Persist a user's model / persona / depth choices (skips None fields)."""
         fields: list[str] = []
         values: list[object] = []
         if chat_model is not None:
@@ -170,6 +181,9 @@ class UserStore:
         if persona_mode is not None:
             fields.append("persona_mode = ?")
             values.append(persona_mode)
+        if depth_mode is not None:
+            fields.append("depth_mode = ?")
+            values.append(depth_mode)
         if not fields:
             return
         values.append(user_id)
@@ -197,6 +211,7 @@ class UserStore:
             created_at=float(row["created_at"]),
             chat_model=row["chat_model"],
             persona_mode=row["persona_mode"],
+            depth_mode=row["depth_mode"],
             has_openrouter_key=bool(row["openrouter_key"]),
             token_version=int(row["token_version"]),
         )

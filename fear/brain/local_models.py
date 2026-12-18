@@ -166,15 +166,24 @@ class Ollama:
         finally:
             self._listed_at = float("-inf")  # the next look sees what came in
 
-    async def _create(self, *, model: str, messages: Any, stream: bool = False) -> Any:
-        """One reply from a local model, shaped like the OpenAI client's."""
+    async def _create(
+        self, *, model: str, messages: Any, stream: bool = False, max_tokens: int | None = None
+    ) -> Any:
+        """One reply from a local model, shaped like the OpenAI client's.
+
+        ``max_tokens`` is the reply-depth budget, mapped to Ollama's
+        ``num_predict`` so a short question can't turn into a monologue.
+        """
+        options: dict[str, int] = {"num_ctx": _CONTEXT_TOKENS}
+        if max_tokens:
+            options["num_predict"] = max_tokens
         body = {
             "model": local_tag(model),
             "messages": messages,
             "stream": stream,
             "think": False,
             "keep_alive": _KEEP_ALIVE,
-            "options": {"num_ctx": _CONTEXT_TOKENS},
+            "options": options,
         }
         # Loading the model into the card can take a while; once it talks,
         # the words come quickly.

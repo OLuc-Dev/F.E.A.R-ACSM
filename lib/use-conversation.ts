@@ -197,7 +197,13 @@ export function useConversation() {
       let full = "";
       try {
         await streamCommand(
-          { text: trimmed, speaker: who, ...(options.look ? { look: true } : {}) },
+          {
+            text: trimmed,
+            speaker: who,
+            // Spoken replies get a smaller depth budget on the backend.
+            speak: Boolean(voice),
+            ...(options.look ? { look: true } : {}),
+          },
           (chunk) => {
             arm(); // a token arrived — reset the stall timer
             if (!full) setStatus("speaking");

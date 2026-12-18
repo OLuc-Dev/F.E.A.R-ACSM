@@ -29,6 +29,7 @@ from fear.brain.async_conversation import (
     AsyncConversationalBrain,
     UserContext,
 )
+from fear.brain.depth import DEFAULT_DEPTH_MODE, DEPTH_MODES
 from fear.brain.local_models import (
     DOWNLOADS,
     RECOMMENDED_LOCAL_MODEL,
@@ -154,6 +155,8 @@ class ConfigResponse(BaseModel):
     model_available: bool | None = None
     persona_mode: str
     persona_modes: list[str]
+    depth_mode: str
+    depth_modes: list[str]
 
 
 class ModelOption(BaseModel):
@@ -183,6 +186,7 @@ class ConfigUpdate(BaseModel):
 
     model: str | None = None
     persona_mode: str | None = None
+    depth_mode: str | None = None
 
 
 class SpeakRequest(BaseModel):
@@ -238,6 +242,7 @@ class UserResponse(BaseModel):
     has_openrouter_key: bool
     chat_model: str
     persona_mode: str
+    depth_mode: str
 
 
 class AuthResponse(BaseModel):
@@ -372,6 +377,7 @@ def _user_response(user: User) -> UserResponse:
         has_openrouter_key=user.has_openrouter_key,
         chat_model=user.chat_model,
         persona_mode=user.persona_mode,
+        depth_mode=user.depth_mode,
     )
 
 
@@ -448,6 +454,7 @@ async def _user_context(
         api_key=api_key,
         chat_model=user.chat_model,
         persona_mode=user.persona_mode,
+        depth_mode=user.depth_mode,
         is_owner=await _is_owner(user, store, settings),
     )
 
@@ -547,7 +554,15 @@ async def process_machine_command(application: FastAPI, text: str, speaker: str)
     if ctx is None:
         logger.warning("Ignoring %s input: no owner account exists yet", speaker)
         return None
-    return await application.state.brain.process_command(text, speaker, user=ctx)
+    result = await application.state.brain.process_command(text, speaker, user=ctx, spoken=True)
+    await _persist_depth_mode(application.state.user_store, ctx, result.depth_mode_changed)
+    return result
+
+
+async def _persist_depth_mode(store: UserStore, ctx: UserContext | None, mode: str) -> None:
+    """Save a depth mode switched by voice/text command for its user."""
+    if ctx is not None and mode in DEPTH_MODES:
+        await asyncio.to_thread(store.set_preferences, ctx.user_id, depth_mode=mode)
 
 
 async def speak_and_cleanup(tts: Any, text: str) -> None:
@@ -965,12 +980,14 @@ async def command(
 ) -> CommandResponse:
     """Process a text command and optionally speak it locally."""
     ctx = await _user_context(user, store, settings)
-    if payload.visual_attention is None:
-        result = await brain.process_command(payload.text, payload.speaker, user=ctx)
-    else:
-        result = await brain.process_command(
-            payload.text, payload.speaker, user=ctx, visual_attention=payload.visual_attention
-        )
+    result = await brain.process_command(
+        payload.text,
+        payload.speaker,
+        user=ctx,
+        visual_attention=payload.visual_attention,
+        spoken=payload.speak,
+    )
+    await _persist_depth_mode(store, ctx, result.depth_mode_changed)
 
     # The speakers are the owner's: nobody else gets to talk through their room.
     if payload.speak and result.reply and ctx is not None and ctx.is_owner:
@@ -1006,7 +1023,9 @@ async def command_stream(
         user=ctx,
         visual_attention=payload.visual_attention,
         screen=screen,
+        spoken=payload.speak,
     )
+    await _persist_depth_mode(store, ctx, session.depth_mode_changed)
 
     # Disable proxy/browser buffering so tokens reach the client as they are produced.
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -1200,6 +1219,8 @@ async def _user_config(
         model_available=await _model_available(model, catalog, ollama),
         persona_mode=user.persona_mode or DEFAULT_PERSONA_MODE,
         persona_modes=list(PERSONA_MODES.keys()),
+        depth_mode=user.depth_mode or DEFAULT_DEPTH_MODE,
+        depth_modes=list(DEPTH_MODES),
     )
 
 
@@ -1383,6 +1404,7 @@ async def config_set(
     ollama: Ollama | None = getattr(request.app.state, "ollama", None)
     model: str | None = None
     persona_mode: str | None = None
+    depth_mode: str | None = None
     if payload.model is not None:
         model = payload.model.strip()
         # A typo, a retired model or one not downloaded would fail every reply.
@@ -1398,10 +1420,18 @@ async def config_set(
         persona_mode = payload.persona_mode.strip().lower()
         if persona_mode not in PERSONA_MODES:
             raise HTTPException(status_code=422, detail="Modo de persona inválido.")
+    if payload.depth_mode is not None:
+        depth_mode = payload.depth_mode.strip().lower()
+        if depth_mode not in DEPTH_MODES:
+            raise HTTPException(status_code=422, detail="Modo de profundidade inválido.")
 
-    if model is not None or persona_mode is not None:
+    if model is not None or persona_mode is not None or depth_mode is not None:
         await asyncio.to_thread(
-            store.set_preferences, user.id, chat_model=model, persona_mode=persona_mode
+            store.set_preferences,
+            user.id,
+            chat_model=model,
+            persona_mode=persona_mode,
+            depth_mode=depth_mode,
         )
     refreshed = await asyncio.to_thread(store.get_by_id, user.id)
     return await _user_config(refreshed or user, catalog, ollama)

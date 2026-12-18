@@ -149,6 +149,17 @@ nunca ligam o microfone, leem a agenda ou mexem no Spotify de quem hospeda.
   atingir o limite, ele responde com outro modelo grátis; quando nenhum consegue,
   diz o motivo (chave recusada, sem créditos, cota grátis do dia, privacidade da
   conta, sem internet).
+- **Profundidade adaptativa** (`fear/brain/depth.py`): cada pergunta é
+  classificada antes de o modelo falar — factual, conversa, complexa ou
+  pedido de detalhe — e ganha um orçamento duro de tokens e frases, aplicado
+  na chamada ao modelo (OpenRouter e Ollama) e conferido na saída. Pergunta
+  simples, resposta curta; pergunta complexa, resposta funda; "explica
+  melhor" expande a anterior. Resposta falada é mais curta que escrita, e
+  falar por cima dele corta a fala na hora (barge-in). Os modos **direto /
+  adaptativo / profundo** ficam em **Configuração → Comportamento**, valem
+  por conta e também trocam por voz ("modo direto"). O padrão fica no `.env`
+  (`FEAR_DEPTH_MODE`); `FEAR_FAST_CHAT_MODEL` / `FEAR_DEEP_CHAT_MODEL`
+  roteiam modelo rápido para o simples e forte para o complexo, se definidos.
 - **Memória persistente por interlocutor** (`PersonalMemory`, ChromaDB).
 - **Fontes de conhecimento por conta**: pelo painel **Configuração** (ícone de
   engrenagem / app no dock) você adiciona conhecimento por texto colado. Tudo é

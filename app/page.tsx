@@ -355,6 +355,8 @@ export default function HomePage() {
     active: listensAlways && !listenPaused && pageVisible,
     hold: isBusy || speaking || voice.state !== "idle",
     onTranscript: sendSpoken,
+    // Talking over F.E.A.R. cuts it off mid-sentence; it listens instead.
+    onBargeIn: stop,
     onNotice: notify,
   });
   useScreenCommentator({
