@@ -67,6 +67,9 @@ class CommandRequest(BaseModel):
     speaker: str = "user"
     speak: bool = True
     visual_attention: VisualAttention | None = None
+    # Share a picture of this computer's screen with the question (owner only,
+    # streamed replies only — the screen goes to a local vision model).
+    look: bool = False
 
 
 class CommandResponse(BaseModel):
@@ -994,12 +997,16 @@ async def command_stream(
     was consulted.
     """
     ctx = await _user_context(user, store, settings)
-    if payload.visual_attention is None:
-        session = await brain.open_stream(payload.text, payload.speaker, user=ctx)
-    else:
-        session = await brain.open_stream(
-            payload.text, payload.speaker, user=ctx, visual_attention=payload.visual_attention
-        )
+    # The screen is the owner's to share; _look_at_screen refuses anyone else
+    # and answers 503 when this computer can't capture it.
+    screen = await _look_at_screen(request, user, store, settings) if payload.look else None
+    session = await brain.open_stream(
+        payload.text,
+        payload.speaker,
+        user=ctx,
+        visual_attention=payload.visual_attention,
+        screen=screen,
+    )
 
     # Disable proxy/browser buffering so tokens reach the client as they are produced.
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}

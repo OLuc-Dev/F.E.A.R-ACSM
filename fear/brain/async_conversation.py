@@ -18,7 +18,7 @@ from fear.attention import (
     attention_observation,
     fresh_visual_attention,
 )
-from fear.brain.local_models import RECOMMENDED_LOCAL_MODEL, Ollama, is_local, local_id
+from fear.brain.local_models import RECOMMENDED_LOCAL_MODEL, Ollama, is_local, local_id, local_tag
 from fear.brain.models import (
     EMPTY_REPLY,
     FALLBACK_MODELS,
@@ -362,6 +362,7 @@ class AsyncConversationalBrain:
         user: UserContext | None = None,
         *,
         visual_attention: VisualAttention | None = None,
+        screen: bytes | None = None,
     ) -> StreamSession:
         """Prepare a streamed reply and expose the memory ids consulted for it.
 
@@ -494,7 +495,9 @@ class AsyncConversationalBrain:
                 return
 
             reply = "".join(parts)
-            if reply and visual_attention is None:
+            # A reply about the screen can quote what's on it; like an attended
+            # turn, keep it out of persistent memory.
+            if reply and visual_attention is None and screen is None:
                 await self._remember(reply, "fear", "assistant_reply", scope)
             self._record_turn(history_key, clean_text, reply)
 
