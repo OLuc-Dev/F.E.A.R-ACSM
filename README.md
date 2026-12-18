@@ -204,6 +204,21 @@ nunca ligam o microfone, leem a agenda ou mexem no Spotify de quem hospeda.
   quieto se estiver respondendo ou ouvindo você. Nenhuma imagem é guardada ou
   sai do computador, e a câmera só fica ligada com a janela visível. O painel
   Sistema mostra se você está aqui.
+- **Olhar (mouse e olho)**: o ícone de mira do dock alterna desligado →
+  mouse → olho + mouse. No modo mouse, ele percebe onde o ponteiro descansa;
+  no modo olho, a webcam (MediaPipe Face Landmarker, local, em worker) estima
+  para onde você olha depois de uma calibração curta de 9 pontos, fundida com
+  o mouse — cliques recalibram aos poucos. Interesse de verdade (olhar
+  parado + mouse perto + revisita + pausa de digitação) pode render um
+  comentário proativo, mas só dentro de um orçamento de interrupção
+  (cooldown, teto por hora, nunca enquanto alguém fala) e no modo que você
+  escolher no indicador: silencioso, sussurro ou falando. Ir e voltar entre
+  dois lugares, ou travar num ponto, vira oferta de ajuda. Olhar para o
+  próprio F.E.A.R. por ~1 s acorda a escuta, e os olhos do robô acompanham os
+  seus. A câmera só abre com a janela visível, o indicador mostra quando ela
+  está aberta, e só coordenadas saem da página — nenhum vídeo é guardado ou
+  enviado. O laboratório em `/attention` continua existindo para medir a
+  precisão.
 - **Presença 3D**: um robô de corpo inteiro em cromo, âmbar e ciano, com olhos
   carmim que seguem o cursor e reagem ao estado da conversa (ouvindo, pensando,
   respondendo), com um painel de status do sistema ao lado.

@@ -26,6 +26,8 @@ export interface CommandRequest {
   speaker: string;
   speak?: boolean;
   visual_attention?: VisualAttention;
+  /** Share the screen with the question (owner only, local vision model). */
+  look?: boolean;
 }
 
 export interface CommandResponse {
