@@ -1143,7 +1143,9 @@ async def reminders_pending(
     return DueRemindersResponse(
         reminders=[
             DueReminder(
-                id=item.id, label=item.label, due_at=item.due_at,
+                id=item.id,
+                label=item.label,
+                due_at=item.due_at,
                 announcement=item.announcement,
             )
             for item in pending
