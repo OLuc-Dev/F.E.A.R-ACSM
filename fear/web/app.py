@@ -53,6 +53,7 @@ from fear.library.reference_library import ReferenceLibrary
 from fear.logging_config import configure_logging
 from fear.memory.embedding import LocalEmbedding
 from fear.memory.personal_memory import PersonalMemory
+from fear.reminders import ReminderStore
 from fear.web.ratelimit import RateLimiter
 
 if TYPE_CHECKING:
@@ -86,6 +87,19 @@ class MemoryResponse(BaseModel):
 
     speaker: str
     memories: list[dict[str, object]]
+
+
+class DueReminder(BaseModel):
+    """One reminder that came due, ready for the panel to speak."""
+
+    id: str
+    label: str
+    due_at: float
+    announcement: str
+
+
+class DueRemindersResponse(BaseModel):
+    reminders: list[DueReminder]
 
 
 class ForgetRequest(BaseModel):
@@ -282,6 +296,10 @@ def get_brain(request: Request) -> AsyncConversationalBrain:
 
 def get_memory(request: Request) -> PersonalMemory:
     return request.app.state.memory
+
+
+def get_reminders(request: Request) -> ReminderStore:
+    return request.app.state.reminders
 
 
 def get_tts(request: Request) -> Any:
@@ -715,6 +733,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # ephemeral (with a warning) only outside production.
     security = Security(resolve_secret_key(settings))
     user_store = await asyncio.to_thread(UserStore, path=settings.users_db_path, security=security)
+    reminders = await asyncio.to_thread(ReminderStore, settings.reminders_db_path)
     # Throttles auth attempts per client IP (in-memory, single-process).
     rate_limiter = RateLimiter(limit=10, window_seconds=60.0)
 
@@ -734,6 +753,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.calendar = calendar
     application.state.security = security
     application.state.user_store = user_store
+    application.state.reminders = reminders
     application.state.rate_limiter = rate_limiter
     application.state.tts = NaturalTTS()
     application.state.brain = AsyncConversationalBrain(
@@ -742,6 +762,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         reference_library=reference_library,
         music=music,
         calendar=calendar,
+        reminders=reminders,
     )
 
     application.state.loop = asyncio.get_running_loop()
@@ -1110,6 +1131,51 @@ async def memory_forget(
     """
     forgotten = await asyncio.to_thread(memory.forget_for_user, payload.memory_id, user.id)
     return {"forgotten": forgotten, "id": payload.memory_id}
+
+
+@app.get("/reminders", response_model=DueRemindersResponse)
+async def reminders_pending(
+    user: User = Depends(get_current_user),
+    reminders: ReminderStore = Depends(get_reminders),
+) -> DueRemindersResponse:
+    """This user's pending reminders, soonest first (the panel's chip)."""
+    pending = await asyncio.to_thread(reminders.pending, user.id)
+    return DueRemindersResponse(
+        reminders=[
+            DueReminder(
+                id=item.id,
+                label=item.label,
+                due_at=item.due_at,
+                announcement=item.announcement,
+            )
+            for item in pending
+        ]
+    )
+
+
+@app.post("/reminders/claim-due", response_model=DueRemindersResponse)
+async def reminders_claim_due(
+    user: User = Depends(get_current_user),
+    reminders: ReminderStore = Depends(get_reminders),
+) -> DueRemindersResponse:
+    """Reminders that came due for this user, claimed so they announce once.
+
+    The panel polls this while open and speaks each announcement; claiming
+    marks delivery atomically, so two windows never repeat one, and a
+    reminder that came due while closed is announced at the next opening.
+    """
+    due = await asyncio.to_thread(reminders.claim_due, user.id)
+    return DueRemindersResponse(
+        reminders=[
+            DueReminder(
+                id=item.id,
+                label=item.label,
+                due_at=item.due_at,
+                announcement=item.announcement,
+            )
+            for item in due
+        ]
+    )
 
 
 @app.get("/knowledge", response_model=KnowledgeListResponse)

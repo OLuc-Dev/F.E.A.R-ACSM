@@ -38,6 +38,7 @@ from fear.brain.models import (
 from fear.config import Settings
 from fear.library.reference_library import ReferenceLibrary
 from fear.memory.personal_memory import PersonalMemory, PersonalMemoryResult
+from fear.reminders import ReminderService, ReminderStore
 
 if TYPE_CHECKING:
     from fear.integrations.google_calendar import GoogleCalendarClient
@@ -204,12 +205,16 @@ class AsyncConversationalBrain:
         reference_library: ReferenceLibrary | None = None,
         music: MusicPlayer | None = None,
         calendar: GoogleCalendarClient | None = None,
+        reminders: ReminderStore | None = None,
     ) -> None:
         self.settings = settings
         self.memory = memory
         self.reference_library = reference_library
         self.music = music
         self.calendar = calendar
+        # Timers/reminders by voice; in-memory unless the web layer hands
+        # over the persistent store, so the feature works in any embedding.
+        self.reminders = ReminderService(reminders or ReminderStore())
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -355,6 +360,12 @@ class AsyncConversationalBrain:
         candidates = await self._candidates(model, self._client_for(user))
         persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
 
+        reminder_reply = self.reminders.handle(clean_text, scope)
+        if reminder_reply is not None:
+            await self._remember(clean_text, clean_speaker, "reminder", scope)
+            self._record_turn(history_key, clean_text, reminder_reply)
+            return CommandResponse(reply=reminder_reply, speaker=clean_speaker, remembered=True)
+
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
         if music_reply:
@@ -480,6 +491,12 @@ class AsyncConversationalBrain:
             else await self._vision_candidates(model)
         )
         persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
+
+        reminder_reply = self.reminders.handle(clean_text, scope)
+        if reminder_reply is not None:
+            await self._remember(clean_text, clean_speaker, "reminder", scope)
+            self._record_turn(history_key, clean_text, reminder_reply)
+            return StreamSession([], _single_chunk(reminder_reply))
 
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
