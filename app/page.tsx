@@ -94,6 +94,9 @@ import {
 } from "@/lib/use-continuous-listening";
 import { onPageShownChange, isPageShown, usePageShown } from "@/lib/page-visibility";
 import { useVoiceInput } from "@/lib/use-voice-input";
+import { useDueReminders } from "@/lib/reminders";
+import { ReminderChip } from "@/components/ui/reminder-chip";
+import type { DueReminder } from "@/lib/api";
 
 const FearRobot = dynamic(() => import("@/components/ui/fear-robot").then((module) => module.FearRobot), {
   ssr: false,
@@ -374,6 +377,23 @@ export default function HomePage() {
     // Talking over F.E.A.R. cuts it off mid-sentence; it listens instead.
     onBargeIn: stop,
     onNotice: notify,
+  });
+  // Timers/reminders set by voice: when one comes due, F.E.A.R. speaks it in
+  // the next quiet moment (never over itself or over you).
+  const [nextReminder, setNextReminder] = useState<DueReminder | null>(null);
+  useDueReminders({
+    active: Boolean(user) && pageVisible,
+    hold:
+      isBusy ||
+      speaking ||
+      voice.state !== "idle" ||
+      continuous.state === "hearing" ||
+      continuous.state === "transcribing",
+    onDue: (announcement) => {
+      notify(announcement);
+      startSpeaking().say(announcement);
+    },
+    onPending: setNextReminder,
   });
   useScreenCommentator({
     active: screenMode === "watch" && Boolean(systemStatus?.screen) && pageVisible,
@@ -858,6 +878,7 @@ export default function HomePage() {
         }}
       />
       {gaze.calibration && <GazeCalibration state={gaze.calibration} onCancel={gaze.cancelCalibration} />}
+      <ReminderChip next={nextReminder} />
       <MacOSDock
         apps={fearApps}
         onAppClick={(appId) => {

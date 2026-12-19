@@ -81,6 +81,12 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   olhada divide a placa de vídeo com o jogo por alguns segundos.
 - **Configurações → App** (ícone de engrenagem): ligar as palmas, escolher a
   pasta do vault do Obsidian e iniciar com o Windows, tudo aplicado na hora.
+- **Timers e lembretes por voz**: "me lembra em 20 minutos de tirar a
+  roupa", "timer de 10 minutos", "me avisa às 15h30", "quais lembretes eu
+  tenho?", "cancela o timer". Ficam salvos no seu PC (sobrevivem a fechar e
+  reabrir) e, quando vencem, ele fala o lembrete no próximo momento de
+  silêncio — nunca por cima de você ou dele mesmo. Se vencer com a janela
+  fechada, ele avisa na próxima abertura.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de

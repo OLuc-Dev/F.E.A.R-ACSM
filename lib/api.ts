@@ -309,6 +309,28 @@ export async function forgetMemory(memoryId: string): Promise<ForgetResult> {
   return (await response.json()) as ForgetResult;
 }
 
+export interface DueReminder {
+  id: string;
+  label: string;
+  due_at: number;
+  announcement: string;
+}
+
+// Pending reminders, soonest first (the panel's countdown chip).
+export async function listReminders(): Promise<DueReminder[]> {
+  const response = await apiFetch("/reminders");
+  if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+  const data = (await response.json()) as { reminders: DueReminder[] };
+  return data.reminders;
+}
+
+// Reminders that came due, claimed server-side so each announces once.
+export async function claimDueReminders(): Promise<DueReminder[]> {
+  const response = await postJson("/reminders/claim-due", {});
+  const data = (await response.json()) as { reminders: DueReminder[] };
+  return data.reminders;
+}
+
 export async function resetConversation(): Promise<void> {
   await postJson("/conversation/reset", {});
 }
