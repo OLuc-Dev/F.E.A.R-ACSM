@@ -35,6 +35,7 @@ from fear.brain.models import (
     classify,
     explain,
 )
+from fear.briefing import build_briefing, is_briefing_request
 from fear.config import Settings
 from fear.library.reference_library import ReferenceLibrary
 from fear.memory.personal_memory import PersonalMemory, PersonalMemoryResult
@@ -360,6 +361,18 @@ class AsyncConversationalBrain:
         candidates = await self._candidates(model, self._client_for(user))
         persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
 
+        if is_briefing_request(clean_text):
+            owns_machine = user is None or user.is_owner
+            briefing = await build_briefing(
+                self.reminders.store,
+                scope,
+                calendar=self.calendar if owns_machine else None,
+                name=clean_speaker if clean_speaker not in ("", "user") else "",
+            )
+            await self._remember(clean_text, clean_speaker, "briefing", scope)
+            self._record_turn(history_key, clean_text, briefing)
+            return CommandResponse(reply=briefing, speaker=clean_speaker, remembered=True)
+
         reminder_reply = self.reminders.handle(clean_text, scope)
         if reminder_reply is not None:
             await self._remember(clean_text, clean_speaker, "reminder", scope)
@@ -491,6 +504,18 @@ class AsyncConversationalBrain:
             else await self._vision_candidates(model)
         )
         persona_mode = user.persona_mode if user and user.persona_mode else self._persona_mode
+
+        if is_briefing_request(clean_text):
+            owns_machine = user is None or user.is_owner
+            briefing = await build_briefing(
+                self.reminders.store,
+                scope,
+                calendar=self.calendar if owns_machine else None,
+                name=clean_speaker if clean_speaker not in ("", "user") else "",
+            )
+            await self._remember(clean_text, clean_speaker, "briefing", scope)
+            self._record_turn(history_key, clean_text, briefing)
+            return StreamSession([], _single_chunk(briefing))
 
         reminder_reply = self.reminders.handle(clean_text, scope)
         if reminder_reply is not None:

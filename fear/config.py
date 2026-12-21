@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     users_db_path: str = Field("data/users.db", validation_alias="FEAR_USERS_DB")
     # Timers/reminders set by voice, persisted across restarts.
     reminders_db_path: str = Field("data/reminders.db", validation_alias="FEAR_REMINDERS_DB")
+    # Spoken day briefing when the panel opens (asking for it by voice always
+    # works; this only toggles the automatic one).
+    startup_briefing: bool = Field(True, validation_alias="FEAR_BRIEFING")
     session_max_age_days: int = Field(30, validation_alias="FEAR_SESSION_MAX_AGE_DAYS", ge=1)
     # When set, /auth/register requires this code (closed / invite-only signup).
     invite_code: str = Field("", validation_alias="FEAR_INVITE_CODE")
