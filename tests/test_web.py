@@ -21,6 +21,7 @@ from fear.brain.local_models import LocalModel
 from fear.brain.models import FALLBACK_MODELS, ModelInfo
 from fear.config import DEFAULT_CHAT_MODEL, Settings
 from fear.memory.personal_memory import PersonalMemoryResult
+from fear.reminders import ReminderStore
 from fear.web import app as app_module
 from fear.web.app import (
     app,
@@ -28,6 +29,7 @@ from fear.web.app import (
     get_memory,
     get_rate_limiter,
     get_reference_library,
+    get_reminders,
     get_security,
     get_settings,
     get_tts,
@@ -1334,3 +1336,16 @@ def test_the_commentator_glances_and_says_so(client: TestClient, brain: FakeBrai
         }
     finally:
         delattr(app.state, "capture_screen")
+
+
+def test_briefing_requires_auth_and_speaks_the_day(client: TestClient) -> None:
+    assert client.get("/briefing").status_code == 401
+    app.dependency_overrides[get_reminders] = lambda: ReminderStore()
+    _, headers = _register(client, "lucas.silva@example.com")
+    body = client.get("/briefing", headers=headers).json()
+    assert body["enabled"] is True
+    assert ", Lucas." in body["text"]
+    assert "Nenhum lembrete pra hoje." in body["text"]
+
+    app.dependency_overrides[get_settings] = lambda: Settings(startup_briefing=False)
+    assert client.get("/briefing", headers=headers).json() == {"text": "", "enabled": False}

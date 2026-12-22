@@ -39,6 +39,7 @@ from fear.brain.local_models import (
     local_tag,
 )
 from fear.brain.models import FALLBACK_MODELS, ModelCatalog, ModelInfo
+from fear.briefing import build_briefing, name_from_email
 from fear.config import DEFAULT_CHAT_MODEL, Settings
 from fear.desktop_prefs import (
     DesktopPrefs,
@@ -100,6 +101,13 @@ class DueReminder(BaseModel):
 
 class DueRemindersResponse(BaseModel):
     reminders: list[DueReminder]
+
+
+class BriefingResponse(BaseModel):
+    """Response body for GET /briefing (the spoken day summary on open)."""
+
+    text: str
+    enabled: bool
 
 
 class ForgetRequest(BaseModel):
@@ -1131,6 +1139,30 @@ async def memory_forget(
     """
     forgotten = await asyncio.to_thread(memory.forget_for_user, payload.memory_id, user.id)
     return {"forgotten": forgotten, "id": payload.memory_id}
+
+
+@app.get("/briefing", response_model=BriefingResponse)
+async def briefing(
+    request: Request,
+    user: User = Depends(get_current_user),
+    reminders: ReminderStore = Depends(get_reminders),
+    store: UserStore = Depends(get_user_store),
+    settings: Settings = Depends(get_settings),
+) -> BriefingResponse:
+    """The startup briefing for this user: greeting, reminders, next event.
+
+    The calendar is the machine owner's integration, so only the owner gets
+    the agenda sentence; everyone else still gets their own reminders.
+    """
+    if not settings.startup_briefing:
+        return BriefingResponse(text="", enabled=False)
+    calendar = getattr(request.app.state, "calendar", None)
+    if not await _is_owner(user, store, settings):
+        calendar = None
+    text = await build_briefing(
+        reminders, user.id, calendar=calendar, name=name_from_email(user.email)
+    )
+    return BriefingResponse(text=text, enabled=True)
 
 
 @app.get("/reminders", response_model=DueRemindersResponse)

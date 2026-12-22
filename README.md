@@ -87,6 +87,12 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   reabrir) e, quando vencem, ele fala o lembrete no próximo momento de
   silêncio — nunca por cima de você ou dele mesmo. Se vencer com a janela
   fechada, ele avisa na próxima abertura.
+- **Briefing ao abrir**: ao abrir o painel, ele te recebe com um resumo
+  curto falado — saudação, data e hora, os lembretes do dia e o próximo
+  compromisso (se a agenda estiver conectada) — no máximo a cada 4 horas ou
+  na virada do dia, e nunca por cima de uma conversa já começada. A qualquer
+  hora, "me dá o briefing" ou "resumo do dia" pede o mesmo. Pra desligar o
+  automático, `FEAR_BRIEFING=false` no `.env`.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de

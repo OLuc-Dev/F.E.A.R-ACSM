@@ -331,6 +331,19 @@ export async function claimDueReminders(): Promise<DueReminder[]> {
   return data.reminders;
 }
 
+export interface Briefing {
+  text: string;
+  enabled: boolean;
+}
+
+// The startup briefing (spoken day summary); enabled=false when FEAR_BRIEFING
+// turns the automatic one off.
+export async function getBriefing(): Promise<Briefing> {
+  const response = await apiFetch("/briefing");
+  if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+  return (await response.json()) as Briefing;
+}
+
 export async function resetConversation(): Promise<void> {
   await postJson("/conversation/reset", {});
 }

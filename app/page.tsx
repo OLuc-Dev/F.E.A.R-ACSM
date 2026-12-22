@@ -46,7 +46,14 @@ import { SettingsPanel, type Tab as SettingsTab } from "@/components/ui/settings
 import { type CoreMode } from "@/components/ui/reactor-core";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { type HudReading, useHudCaptions, VoiceHud } from "@/components/ui/voice-hud";
-import { commentOnScreen, fetchVoice, getStatus, sendCommand, type StatusResponse } from "@/lib/api";
+import {
+  commentOnScreen,
+  fetchVoice,
+  getBriefing,
+  getStatus,
+  sendCommand,
+  type StatusResponse,
+} from "@/lib/api";
 import {
   loadScreenMode,
   nextScreenMode,
@@ -95,6 +102,7 @@ import {
 import { onPageShownChange, isPageShown, usePageShown } from "@/lib/page-visibility";
 import { useVoiceInput } from "@/lib/use-voice-input";
 import { useDueReminders } from "@/lib/reminders";
+import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
 import type { DueReminder } from "@/lib/api";
 
@@ -395,6 +403,49 @@ export default function HomePage() {
     },
     onPending: setNextReminder,
   });
+  // Startup briefing: once per session, when the panel opens on a signed-in
+  // user, F.E.A.R. speaks the day (greeting, today's reminders, next
+  // commitment) — at most every few hours or on a new day (lib/briefing), in
+  // the first quiet moment, and never over a conversation already started.
+  const briefingTriedRef = useRef(false);
+  const briefingHoldRef = useRef(false);
+  briefingHoldRef.current =
+    isBusy ||
+    speaking ||
+    voice.state !== "idle" ||
+    continuous.state === "hearing" ||
+    continuous.state === "transcribing";
+  const briefingMessagesRef = useRef(0);
+  briefingMessagesRef.current = messages.length;
+  useEffect(() => {
+    if (!user || !pageVisible || briefingTriedRef.current) return;
+    briefingTriedRef.current = true;
+    void (async () => {
+      const last = loadLastBriefing();
+      if (!shouldBrief(last?.at ?? null, new Date())) return;
+      if (briefingMessagesRef.current > 1) return;
+      let briefing;
+      try {
+        briefing = await getBriefing();
+      } catch {
+        // Backend unreachable: don't save, so the next opening tries again.
+        return;
+      }
+      if (!briefing.enabled || !briefing.text.trim()) return;
+      // Wait for a quiet moment (up to a minute); if you start talking to
+      // F.E.A.R. meanwhile, the briefing yields and stays unsaid.
+      const deadline = Date.now() + 60_000;
+      while (briefingHoldRef.current) {
+        if (briefingMessagesRef.current > 1 || Date.now() >= deadline) return;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      if (briefingMessagesRef.current > 1) return;
+      const text = withVersionNote(briefing.text, APP_VERSION, last?.version ?? "");
+      setVoiceNotice({ text, at: Date.now() });
+      startSpeaking().say(text);
+      saveLastBriefing(Date.now(), APP_VERSION);
+    })();
+  }, [user, pageVisible]);
   useScreenCommentator({
     active: screenMode === "watch" && Boolean(systemStatus?.screen) && pageVisible,
     hold:
