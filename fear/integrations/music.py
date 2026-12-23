@@ -61,11 +61,15 @@ class MusicPlayer(Protocol):
 VK_MEDIA_NEXT_TRACK = 0xB0
 VK_MEDIA_PREV_TRACK = 0xB1
 VK_MEDIA_PLAY_PAUSE = 0xB3
+VK_VOLUME_MUTE = 0xAD
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
 _KEYEVENTF_EXTENDEDKEY = 0x1
 _KEYEVENTF_KEYUP = 0x2
 
 
-def _press_windows_media_key(key: int) -> None:
+def press_windows_key(key: int) -> None:
+    """Press one virtual key (media/volume) the way the keyboard would."""
     import ctypes
 
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
@@ -78,7 +82,7 @@ class MediaKeys:
 
     def __init__(self, press: Callable[[int], None] | None = None) -> None:
         if press is None and sys.platform == "win32":
-            press = _press_windows_media_key
+            press = press_windows_key
         self._press = press
 
     @property
