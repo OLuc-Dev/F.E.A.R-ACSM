@@ -1144,7 +1144,7 @@ async def test_a_simple_question_gets_a_short_budget_and_a_trimmed_reply() -> No
     brain, fake = _depth_brain(
         "Hoje é quinta-feira. Amanhã é sexta. Depois vem o sábado. E então o domingo."
     )
-    result = await brain.process_command("Que dia é hoje?", "Lucas")
+    result = await brain.process_command("Qual é a capital da França?", "Lucas")
     assert result.reply == "Hoje é quinta-feira. Amanhã é sexta."
     assert fake.calls[-1]["max_tokens"] <= 90
     system = fake.calls[-1]["messages"][0]["content"]
@@ -1164,7 +1164,7 @@ async def test_a_spoken_reply_gets_a_smaller_budget_than_a_written_one() -> None
 async def test_streaming_stops_at_the_sentence_budget() -> None:
     brain, fake = _depth_brain("ok")
     fake.stream_pieces = ["Hoje é quinta. ", "Amanhã é sexta. ", "Depois sábado. ", "E domingo."]
-    session = await brain.open_stream("Que dia é hoje?", "Lucas")
+    session = await brain.open_stream("Qual é a capital da França?", "Lucas")
     reply = "".join([chunk async for chunk in session.stream])
     assert reply.strip() == "Hoje é quinta. Amanhã é sexta."
     assert fake.calls[-1]["max_tokens"] <= 90
@@ -1198,7 +1198,7 @@ async def test_explica_melhor_expands_the_previous_reply() -> None:
 @pytest.mark.asyncio
 async def test_models_route_by_depth_when_configured() -> None:
     brain, fake = _depth_brain("ok", fast_chat_model="fast/model", deep_chat_model="deep/model")
-    await brain.process_command("Que dia é hoje?", "Lucas")
+    await brain.process_command("Qual é a capital da França?", "Lucas")
     assert fake.calls[-1]["model"] == "fast/model"
     await brain.process_command(
         "Compare a arquitetura de microsserviços com a de um monolito modular", "Lucas"

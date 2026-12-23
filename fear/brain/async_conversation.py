@@ -37,6 +37,7 @@ from fear.brain.models import (
 )
 from fear.briefing import build_briefing, is_briefing_request
 from fear.config import Settings
+from fear.instant_commands import InstantLocalCommands
 from fear.library.reference_library import ReferenceLibrary
 from fear.memory.personal_memory import PersonalMemory, PersonalMemoryResult
 from fear.reminders import ReminderService, ReminderStore
@@ -207,6 +208,7 @@ class AsyncConversationalBrain:
         music: MusicPlayer | None = None,
         calendar: GoogleCalendarClient | None = None,
         reminders: ReminderStore | None = None,
+        instant_commands: InstantLocalCommands | None = None,
     ) -> None:
         self.settings = settings
         self.memory = memory
@@ -216,6 +218,9 @@ class AsyncConversationalBrain:
         # Timers/reminders by voice; in-memory unless the web layer hands
         # over the persistent store, so the feature works in any embedding.
         self.reminders = ReminderService(reminders or ReminderStore())
+        # Instant local commands (time, volume, opening an app): resolved
+        # on the spot, before any model candidate is even looked up.
+        self.instant = instant_commands or InstantLocalCommands()
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -332,6 +337,21 @@ class AsyncConversationalBrain:
             reply=reply, speaker=speaker, remembered=False, depth_mode_changed=mode
         )
 
+    async def _instant_reply(
+        self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
+    ) -> str | None:
+        """Answer an instant local command, or None to keep conversing.
+
+        Volume/app commands act on this machine, so only its owner (or a
+        single-user run) gets them — the same gate as music and calendar.
+        """
+        reply = self.instant.handle(text, allow_machine=user is None or user.is_owner)
+        if reply is None:
+            return None
+        await self._remember(text, speaker, "instant", scope)
+        self._record_turn(history_key, text, reply)
+        return reply
+
     async def process_command(
         self,
         user_text: str,
@@ -353,6 +373,11 @@ class AsyncConversationalBrain:
         depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
         if depth_reply is not None:
             return depth_reply
+        instant_reply = await self._instant_reply(
+            clean_text, clean_speaker, scope, history_key, user
+        )
+        if instant_reply is not None:
+            return CommandResponse(reply=instant_reply, speaker=clean_speaker, remembered=True)
         plan = self._plan(clean_text, history_key, user, spoken)
         chosen = (
             user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
@@ -493,6 +518,11 @@ class AsyncConversationalBrain:
             return StreamSession(
                 [], _single_chunk(depth_reply.reply), depth_reply.depth_mode_changed
             )
+        instant_reply = await self._instant_reply(
+            clean_text, clean_speaker, scope, history_key, user
+        )
+        if instant_reply is not None:
+            return StreamSession([], _single_chunk(instant_reply))
         plan = self._plan(clean_text, history_key, user, spoken)
         chosen = (
             user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model

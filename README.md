@@ -97,6 +97,15 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de
   desenvolvedor nem Premium. Se a API do Spotify estiver configurada, ela é usada.
+- **Comandos instantâneos locais**: "que horas são?", "que dia é hoje?",
+  "aumenta o volume", "diminui o volume um pouco", "volume em 50%", "mudo",
+  "tira o mudo", "abre o Spotify" (também calculadora, bloco de notas,
+  explorador de arquivos, navegador e VS Code) são resolvidos na hora, sem
+  chamar modelo nenhum — resposta imediata e gasto zero. O volume usa as
+  teclas de mídia do Windows (cada toque ≈ 2%), então um nível absoluto é
+  aproximado e o mudo alterna, sem saber o estado atual. Só o dono da
+  máquina comanda volume e abertura de apps; pergunta sobre o assunto
+  ("como aumento o volume no Windows?") continua sendo conversa.
 - **Atualizações**: ao abrir, o app consulta a página de Releases do GitHub e
   mostra um aviso com o link quando há versão nova.
 - Opções avançadas continuam valendo num `.env` nessa pasta (veja
