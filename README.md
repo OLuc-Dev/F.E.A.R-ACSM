@@ -106,6 +106,11 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   aproximado e o mudo alterna, sem saber o estado atual. Só o dono da
   máquina comanda volume e abertura de apps; pergunta sobre o assunto
   ("como aumento o volume no Windows?") continua sendo conversa.
+- **Memória consolidada**: repetir um fato reforça a lembrança em vez de
+  duplicá-la — ele guarda desde quando sabe e quantas vezes você disse. Na
+  hora de lembrar, o que é mais relevante vem primeiro, com um empurrão do
+  que é recente e do que você repete; no contexto da conversa cada lembrança
+  aparece uma vez só, com a data em que foi dita.
 - **Atualizações**: ao abrir, o app consulta a página de Releases do GitHub e
   mostra um aviso com o link quando há versão nova.
 - Opções avançadas continuam valendo num `.env` nessa pasta (veja

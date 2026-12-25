@@ -8,7 +8,12 @@ import openai
 import pytest
 
 from fear.attention import VISUAL_ATTENTION_DIRECTIVE, VisualAttention
-from fear.brain.async_conversation import AsyncConversationalBrain, UserContext
+from fear.brain.async_conversation import (
+    AsyncConversationalBrain,
+    UserContext,
+    dedupe_memory_buckets,
+    format_memory_list,
+)
 from fear.brain.local_models import LocalModelError
 from fear.brain.models import FALLBACK_MODELS
 from fear.config import Settings
@@ -1204,3 +1209,102 @@ async def test_models_route_by_depth_when_configured() -> None:
         "Compare a arquitetura de microsserviços com a de um monolito modular", "Lucas"
     )
     assert fake.calls[-1]["model"] == "deep/model"
+
+
+# --- memory consolidation: bucket dedupe + dated/reinforced formatting ------
+
+
+def _mem(text: str, mid: str, **overrides) -> PersonalMemoryResult:
+    fields = {"text": text, "speaker": "Lucas", "source": "conversation", "timestamp": 1.0}
+    fields.update(overrides)
+    return PersonalMemoryResult(id=mid, **fields)
+
+
+def test_dedupe_memory_buckets_keeps_most_specific_copy() -> None:
+    facts = [_mem("Gosto de café forte", "id-1"), _mem("fato só daqui", "id-2")]
+    related = [_mem("Gosto de café forte", "id-1"), _mem("relacionada", "id-3")]
+    general = [
+        _mem("gosto de cafe forte!", "id-9"),  # same fact, another stored copy
+        _mem("geral um", "id-4"),
+        _mem("geral dois", "id-5"),
+        _mem("geral três", "id-6"),
+        _mem("geral quatro", "id-7"),
+    ]
+
+    kept_facts, kept_related, kept_general = dedupe_memory_buckets(facts, related, general)
+
+    # The duplicate lives once, in related; general backfills up to its cap.
+    assert [item.id for item in kept_facts] == ["id-2"]
+    assert [item.id for item in kept_related] == ["id-1", "id-3"]
+    assert [item.id for item in kept_general] == ["id-4", "id-5", "id-6"]
+    # Consulted ids still name every semantic hit that reached the prompt.
+    assert AsyncConversationalBrain._consulted_ids(kept_related, kept_general) == [
+        "id-1",
+        "id-3",
+        "id-4",
+        "id-5",
+        "id-6",
+    ]
+
+
+def test_dedupe_general_beyond_cap_does_not_claim_fact() -> None:
+    facts = [_mem("fato do Lucas", "id-1")]
+    general = [
+        _mem("geral um", "id-2"),
+        _mem("geral dois", "id-3"),
+        _mem("geral três", "id-4"),
+        _mem("Fato do Lucas!", "id-9"),  # duplicate, but past the general cap
+    ]
+
+    kept_facts, kept_related, kept_general = dedupe_memory_buckets(facts, [], general)
+
+    # The over-cap duplicate must not evict the fact and then be cut itself.
+    assert [item.id for item in kept_facts] == ["id-1"]
+    assert kept_related == []
+    assert [item.id for item in kept_general] == ["id-2", "id-3", "id-4"]
+
+
+def test_format_memory_list_shows_date_and_mentions() -> None:
+    import datetime
+
+    noon = datetime.datetime(2026, 12, 20, 12, 0).timestamp()
+    lines = format_memory_list(
+        [
+            _mem("toma café sem açúcar", "id-1", timestamp=noon, mentions=3),
+            _mem("fato único", "id-2", timestamp=0.0, mentions=1),
+        ]
+    )
+
+    assert "date=2026-12-20" in lines[0]
+    assert "mentions=×3" in lines[0]
+    assert "text=toma café sem açúcar" in lines[0]
+    assert "date=" not in lines[1]  # unknown date stays out of the prompt
+    assert "mentions=" not in lines[1]
+
+
+class OverlapMemory(FakeMemory):
+    """Buckets that repeat the same memory, as real recall often does."""
+
+    def get_facts_about_speaker(self, speaker: str, n_results: int = 10, user_id: str = ""):
+        return [_mem("fato repetido", "id-1"), _mem("fato recente", "id-2")]
+
+    def query_memories(
+        self, query: str, n_results: int = 5, filter_by_speaker=None, user_id: str = ""
+    ):
+        if filter_by_speaker is None:
+            return [_mem("Fato repetido!", "id-9"), _mem("geral", "id-4")]
+        return [_mem("fato repetido", "id-1")]
+
+
+@pytest.mark.asyncio
+async def test_gather_context_dedupes_across_buckets() -> None:
+    brain = AsyncConversationalBrain(
+        settings=Settings(openrouter_chat_model="m"),
+        memory=OverlapMemory(),  # type: ignore[arg-type]
+    )
+
+    facts, related, general, _reference = await brain._gather_context("café?", "Lucas")
+
+    assert [item.id for item in facts] == ["id-2"]
+    assert [item.id for item in related] == ["id-1"]
+    assert [item.id for item in general] == ["id-4"]

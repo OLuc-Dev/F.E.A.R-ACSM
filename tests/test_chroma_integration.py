@@ -326,3 +326,77 @@ def test_reindexing_a_shorter_file_drops_its_old_chunks(
     assert library.index_file(note, source="livros") == 1
 
     assert len(library.retrieve("Parágrafo", n_results=10)) == 1
+
+
+# --- memory consolidation (mentions / first_seen / dedupe) ------------------
+
+
+def test_resaying_reinforces_and_preserves_origin(memory: PersonalMemory) -> None:
+    text = "Lucas toma café sem açúcar"
+    memory.add_memory(text, speaker="Lucas", source="conversation", user_id="A")
+    first = memory.recent_for_user("A")[0]
+    assert first.mentions == 1
+    assert first.first_seen == first.timestamp
+
+    time.sleep(0.01)
+    memory.add_memory(text, speaker="Lucas", source="conversation", user_id="A")
+    memory.add_memory(text, speaker="Lucas", source="conversation", user_id="A")
+
+    kept = memory.recent_for_user("A")
+    assert len(kept) == 1  # still one entry, not three
+    assert kept[0].mentions == 3
+    assert kept[0].first_seen == first.first_seen  # origin preserved
+    assert kept[0].timestamp >= first.timestamp  # last-stated moved forward
+
+
+def test_consolidate_merges_normalized_duplicates_within_user(
+    memory: PersonalMemory,
+) -> None:
+    memory.add_memory("Gosto de café forte!", speaker="Ana", source="conversation", user_id="A")
+    memory.add_memory("gosto de cafe forte", speaker="Ana", source="voice", user_id="A")
+    # Same normalized text, another owner: must never merge across users.
+    memory.add_memory("GOSTO DE CAFE FORTE", speaker="Ana", source="conversation", user_id="B")
+    # Indexed Obsidian content is provenance the watcher owns: left alone.
+    memory.add_memory("gosto de café forte.", speaker="Ana", source="obsidian", user_id="A")
+
+    outcome = memory.consolidate("A")
+
+    assert outcome == {"groups": 1, "removed": 1}
+    kept_a = memory.recent_for_user("A")
+    assert len(kept_a) == 2  # merged conversation/voice + untouched obsidian
+    merged = [item for item in kept_a if item.source != "obsidian"]
+    assert len(merged) == 1
+    assert merged[0].mentions == 2
+    assert merged[0].first_seen <= merged[0].timestamp
+    kept_b = memory.recent_for_user("B")
+    assert len(kept_b) == 1 and kept_b[0].mentions == 1  # B intact
+    # Idempotent: nothing left to merge.
+    assert memory.consolidate("A") == {"groups": 0, "removed": 0}
+
+
+def test_consolidate_without_user_only_touches_unowned(memory: PersonalMemory) -> None:
+    memory.add_memory("nota legada repetida", speaker="x", source="conversation")
+    memory.add_memory("Nota legada repetida!", speaker="x", source="voice")
+    memory.add_memory("nota legada repetida", speaker="x", source="conversation", user_id="A")
+
+    outcome = memory.consolidate()
+
+    assert outcome == {"groups": 1, "removed": 1}
+    assert len(memory.recent_for_user("A")) == 1  # owned copy never touched
+
+
+def test_query_pool_larger_than_collection_and_exact_match_first(
+    memory: PersonalMemory,
+) -> None:
+    target = "o fato exato que eu procuro"
+    for index in range(9):
+        memory.add_memory(f"outro fato {index}", speaker="Ana", source="conversation", user_id="A")
+    memory.add_memory(target, speaker="Ana", source="conversation", user_id="A")
+
+    # n=3 fetches a 12-wide pool from a 10-document collection: Chroma
+    # returns what exists instead of erroring, and reranking keeps the
+    # exact (distance ~0) match first.
+    results = memory.query_memories(target, n_results=3, user_id="A")
+
+    assert len(results) == 3
+    assert results[0].text == target
