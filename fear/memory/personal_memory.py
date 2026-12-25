@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,7 +12,13 @@ from fear.memory.embedding import LocalEmbedding
 
 @dataclass(slots=True)
 class PersonalMemoryResult:
-    """A memory retrieved from the personal memory store."""
+    """A memory retrieved from the personal memory store.
+
+    ``timestamp`` is when the memory was last (re)stated; ``first_seen`` is when
+    it was first stored and ``mentions`` how many times it was stated. Legacy
+    memories stored before those fields existed read back as ``mentions=1``
+    and ``first_seen=timestamp``.
+    """
 
     text: str
     speaker: str
@@ -19,6 +27,100 @@ class PersonalMemoryResult:
     id: str = ""
     distance: float | None = None
     metadata: dict[str, Any] | None = None
+    mentions: int = 1
+    first_seen: float = 0.0
+
+
+# Reranking weights (see ``memory_score``). Relevance dominates: a clearly
+# closer memory always beats recency + reinforcement combined.
+_RECENCY_HALF_LIFE_DAYS = 90.0
+_SECONDS_PER_DAY = 86_400.0
+_RELEVANCE_WEIGHT = 3.0
+_RECENCY_WEIGHT = 0.5
+_MENTIONS_WEIGHT = 0.15
+_MENTIONS_LOG_CAP = 3.0  # reinforcement stops growing at 8 mentions
+
+# Only conversational memories are consolidated. Indexed content (Obsidian
+# paragraphs, reference/web material, anything unknown) is left untouched:
+# deleting a duplicate there could fight the watcher that re-indexes it or
+# erase provenance the index owns.
+_CONSOLIDATABLE_SOURCES = frozenset(
+    {
+        "assistant_reply",
+        "briefing",
+        "calendar",
+        "conversation",
+        "instant",
+        "manual",
+        "music",
+        "reminder",
+        "voice",
+    }
+)
+
+
+def normalize_memory_text(text: str) -> str:
+    """Fold text for exact-duplicate comparison: case, accents and punctuation
+    are dropped and whitespace collapsed, so "Gosto de CAFÉ!!" and
+    "gosto de cafe" compare equal. Word order and wording still matter."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    folded = "".join(char for char in decomposed if not unicodedata.combining(char))
+    spaced = "".join(char if char.isalnum() else " " for char in folded)
+    return " ".join(spaced.split())
+
+
+def memory_score(result: PersonalMemoryResult, now: float | None = None) -> float:
+    """Rank one memory: semantic relevance, then recency, then reinforcement.
+
+    ``distance`` is Chroma's (smaller is closer); a missing distance counts as
+    neutral (0.5 relevance). Recency decays with a ~90-day half-life over the
+    last-stated ``timestamp``. ``mentions`` reinforces logarithmically with a
+    cap, so a fact repeated a hundred times cannot drown out a closer match.
+    """
+    if result.distance is None:
+        relevance = 0.5
+    else:
+        relevance = 1.0 / (1.0 + max(result.distance, 0.0))
+    moment = time.time() if now is None else now
+    if result.timestamp > 0:
+        age_days = max(moment - result.timestamp, 0.0) / _SECONDS_PER_DAY
+        recency = 0.5 ** (age_days / _RECENCY_HALF_LIFE_DAYS)
+    else:
+        recency = 0.0
+    mentions = max(result.mentions, 1)
+    reinforcement = min(math.log2(mentions), _MENTIONS_LOG_CAP)
+    return (
+        _RELEVANCE_WEIGHT * relevance + _RECENCY_WEIGHT * recency + _MENTIONS_WEIGHT * reinforcement
+    )
+
+
+def rerank_memories(
+    results: list[PersonalMemoryResult], now: float | None = None
+) -> list[PersonalMemoryResult]:
+    """Order memories by ``memory_score``, best first.
+
+    The sort is stable: equal scores keep the incoming (semantic) order, so
+    the outcome is deterministic for a given candidate pool.
+    """
+    moment = time.time() if now is None else now
+    return sorted(results, key=lambda item: memory_score(item, moment), reverse=True)
+
+
+def _mentions_from_metadata(metadata: dict[str, Any]) -> int:
+    """Stored mention count; legacy/invalid metadata counts as one mention."""
+    try:
+        return max(int(metadata.get("mentions", 1)), 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _first_seen_from_metadata(metadata: dict[str, Any], timestamp: float) -> float:
+    """Stored first-seen time; legacy memories fall back to their timestamp."""
+    try:
+        first_seen = float(metadata.get("first_seen", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        first_seen = 0.0
+    return first_seen if first_seen > 0 else timestamp
 
 
 class PersonalMemory:
@@ -68,11 +170,27 @@ class PersonalMemory:
         digest = hashlib.sha1(clean_text.encode("utf-8")).hexdigest()[:16]
         prefix = f"{user_id}-" if user_id else ""
         memory_id = f"{prefix}{speaker}-{source}-{digest}"
+        # A re-say reinforces the memory instead of resetting its origin:
+        # keep when it was first heard and count the repetition.
+        mentions = 1
+        first_seen = now
+        existing = self._collection.get(ids=[memory_id], include=["metadatas"])
+        existing_metadatas = existing.get("metadatas") or []
+        if existing_metadatas:
+            old = dict(existing_metadatas[0] or {})
+            mentions = _mentions_from_metadata(old) + 1
+            try:
+                old_timestamp = float(old.get("timestamp", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                old_timestamp = 0.0
+            first_seen = _first_seen_from_metadata(old, old_timestamp) or now
         metadata = {
             "speaker": speaker,
             "source": source,
             "timestamp": now,
             "user_id": user_id,
+            "mentions": mentions,
+            "first_seen": first_seen,
         }
 
         self._collection.upsert(
@@ -180,17 +298,24 @@ class PersonalMemory:
         filter_by_speaker: str | None = None,
         user_id: str = "",
     ) -> list[PersonalMemoryResult]:
-        """Search memories by semantic similarity, optionally scoped to a user."""
-        if not query.strip():
+        """Search memories by semantic similarity, optionally scoped to a user.
+
+        Fetches a wider semantic pool (up to 4x, capped at 50) and reranks it
+        by relevance + recency + reinforcement, so a recent or often-repeated
+        fact can outrank a marginally closer but stale one. Chroma tolerates a
+        pool larger than the collection (it just returns what exists).
+        """
+        if not query.strip() or n_results <= 0:
             return []
 
+        pool = min(n_results * 4, 50)
         raw = self._collection.query(
             query_embeddings=[self.embedding.embed(query)],
-            n_results=n_results,
+            n_results=pool,
             where=self._scope(user_id, filter_by_speaker),
         )
 
-        return self._format_results(raw)
+        return rerank_memories(self._format_results(raw))[:n_results]
 
     def get_facts_about_speaker(
         self, speaker: str, n_results: int = 10, user_id: str = ""
@@ -241,6 +366,79 @@ class PersonalMemory:
         results.sort(key=lambda item: item.timestamp, reverse=True)
         return results[:n_results]
 
+    def consolidate(self, user_id: str = "") -> dict[str, int]:
+        """Merge exact duplicates (after normalization) within one owner scope.
+
+        Only conversational sources are touched (see
+        ``_CONSOLIDATABLE_SOURCES``); indexed Obsidian/reference content and
+        unknown sources are never deleted. Memories are grouped by speaker +
+        normalized text, so nothing ever merges across users or speakers, and
+        an empty ``user_id`` only considers unowned (single-user) memories —
+        never a signed-in user's. This is hygiene, not forgetting: only
+        normalized-identical duplicates merge, nothing is dropped for age or
+        low relevance.
+
+        The survivor is the most-mentioned (then most recent) copy; it keeps
+        its own text/source, sums the mentions, and spans the group's
+        first_seen..timestamp. Returns ``{"groups": ..., "removed": ...}``.
+        A full scan, so call it opportunistically — not on the per-turn path.
+        """
+        raw = self._collection.get(include=["documents", "metadatas"])
+        documents = raw.get("documents", []) or []
+        metadatas = raw.get("metadatas", []) or []
+        ids = raw.get("ids", []) or []
+
+        groups: dict[tuple[str, str], list[PersonalMemoryResult]] = {}
+        for index, document in enumerate(documents):
+            metadata = dict(metadatas[index] or {}) if index < len(metadatas) else {}
+            if str(metadata.get("user_id") or "") != user_id:
+                continue  # another owner's (or an owned) memory: never touch
+            if str(metadata.get("source", "unknown")) not in _CONSOLIDATABLE_SOURCES:
+                continue
+            normalized = normalize_memory_text(str(document))
+            if not normalized:
+                continue
+            memory_id = str(ids[index]) if index < len(ids) else ""
+            if not memory_id:
+                continue
+            result = self._result_from_document(str(document), metadata, None, memory_id)
+            groups.setdefault((result.speaker, normalized), []).append(result)
+
+        merged_groups = 0
+        removed = 0
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            # Most-mentioned, then most recent, then id: deterministic winner.
+            winner = max(members, key=lambda item: (item.mentions, item.timestamp, item.id))
+            losers = [item for item in members if item.id != winner.id]
+            metadata = dict(winner.metadata or {})
+            metadata.update(
+                {
+                    "speaker": winner.speaker,
+                    "source": winner.source,
+                    "user_id": user_id,
+                    "mentions": sum(item.mentions for item in members),
+                    "first_seen": min(
+                        (
+                            value
+                            for item in members
+                            if (value := item.first_seen or item.timestamp) > 0
+                        ),
+                        default=max(item.timestamp for item in members),
+                    ),
+                    "timestamp": max(item.timestamp for item in members),
+                }
+            )
+            # Update the survivor before deleting, so a failure mid-merge
+            # cannot lose the combined count/origin.
+            self._collection.update(ids=[winner.id], metadatas=[metadata])
+            self._collection.delete(ids=[item.id for item in losers])
+            merged_groups += 1
+            removed += len(losers)
+
+        return {"groups": merged_groups, "removed": removed}
+
     def _format_results(self, raw: dict[str, Any]) -> list[PersonalMemoryResult]:
         documents = raw.get("documents", [[]])[0] or []
         metadatas = raw.get("metadatas", [[]])[0] or []
@@ -264,14 +462,20 @@ class PersonalMemory:
         memory_id: str = "",
     ) -> PersonalMemoryResult:
         metadata = metadata or {}
+        try:
+            timestamp = float(metadata.get("timestamp", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            timestamp = 0.0
         return PersonalMemoryResult(
             text=document,
             speaker=str(metadata.get("speaker", "unknown")),
             source=str(metadata.get("source", "unknown")),
-            timestamp=float(metadata.get("timestamp", 0.0)),
+            timestamp=timestamp,
             id=memory_id,
             distance=distance,
             metadata=metadata,
+            mentions=_mentions_from_metadata(metadata),
+            first_seen=_first_seen_from_metadata(metadata, timestamp),
         )
 
 

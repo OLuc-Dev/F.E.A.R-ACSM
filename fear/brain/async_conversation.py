@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import logging
 import re
 from collections import OrderedDict, deque
@@ -39,7 +40,11 @@ from fear.briefing import build_briefing, is_briefing_request
 from fear.config import Settings
 from fear.instant_commands import InstantLocalCommands
 from fear.library.reference_library import ReferenceLibrary
-from fear.memory.personal_memory import PersonalMemory, PersonalMemoryResult
+from fear.memory.personal_memory import (
+    PersonalMemory,
+    PersonalMemoryResult,
+    normalize_memory_text,
+)
 from fear.reminders import ReminderService, ReminderStore
 
 if TYPE_CHECKING:
@@ -808,7 +813,13 @@ class AsyncConversationalBrain:
         )
         # Keep F.E.A.R.'s own past replies out of the cross-speaker bucket so its
         # context is grounded in what people said, not an echo of what it answered.
-        general_memories = [memory for memory in general_memories if memory.speaker != "fear"][:3]
+        general_memories = [memory for memory in general_memories if memory.speaker != "fear"]
+        # The three buckets overlap (a recent fact is often also the closest
+        # match); show each memory once, in its most specific bucket, and let
+        # the general bucket backfill from its wider pool up to 3.
+        speaker_facts, related_memories, general_memories = dedupe_memory_buckets(
+            speaker_facts, related_memories, general_memories, general_limit=3
+        )
         return speaker_facts, related_memories, general_memories, reference_context
 
     def _build_messages(
@@ -1018,9 +1029,71 @@ class AsyncConversationalBrain:
         )
 
 
+def dedupe_memory_buckets(
+    speaker_facts: list[PersonalMemoryResult],
+    related_memories: list[PersonalMemoryResult],
+    general_memories: list[PersonalMemoryResult],
+    *,
+    general_limit: int = 3,
+) -> tuple[list[PersonalMemoryResult], list[PersonalMemoryResult], list[PersonalMemoryResult]]:
+    """Drop memories repeated across the context buckets, keeping one copy.
+
+    A memory counts as repeated when the id matches or the normalized text
+    does (same fact stored twice under different ids/sources). Priority is
+    related > general > speaker facts: the semantic buckets carry the
+    relevance order and feed the consulted-memory ids, while speaker facts
+    are ambient recency filler — so a duplicate there is the one dropped.
+    Within a bucket the first (best-ranked / most recent) copy wins, and
+    ``general_limit`` caps the general bucket *during* dedupe so a duplicate
+    beyond the cap cannot claim a memory and then be cut, losing it entirely.
+    """
+    claimed_ids: set[str] = set()
+    claimed_texts: set[str] = set()
+
+    def claim(
+        memories: list[PersonalMemoryResult], limit: int | None
+    ) -> list[PersonalMemoryResult]:
+        kept: list[PersonalMemoryResult] = []
+        for memory in memories:
+            if limit is not None and len(kept) >= limit:
+                break
+            normalized = normalize_memory_text(memory.text)
+            if (memory.id and memory.id in claimed_ids) or (
+                normalized and normalized in claimed_texts
+            ):
+                continue
+            if memory.id:
+                claimed_ids.add(memory.id)
+            if normalized:
+                claimed_texts.add(normalized)
+            kept.append(memory)
+        return kept
+
+    related = claim(related_memories, None)
+    general = claim(general_memories, general_limit)
+    facts = claim(speaker_facts, None)
+    return facts, related, general
+
+
 def format_memory_list(memories: list[PersonalMemoryResult]) -> list[str]:
-    """Format memories for prompt context."""
-    return [
-        f"- speaker={memory.speaker}; source={memory.source}; text={memory.text}"
-        for memory in memories
-    ]
+    """Format memories for prompt context, with date and reinforcement.
+
+    The date (last stated, local time) lets the model tell a fresh fact from
+    an old one; ``mentions=×N`` marks a fact the person keeps repeating.
+    Both are omitted when unknown/single, keeping the prompt lean.
+    """
+    lines: list[str] = []
+    for memory in memories:
+        parts = [f"speaker={memory.speaker}", f"source={memory.source}"]
+        if memory.timestamp > 0:
+            try:
+                day = datetime.datetime.fromtimestamp(memory.timestamp).date()
+            except (OverflowError, OSError, ValueError):
+                day = None
+            if day is not None:
+                parts.append(f"date={day.isoformat()}")
+        if memory.mentions > 1:
+            parts.append(f"mentions=×{memory.mentions}")
+        parts.append(f"text={memory.text}")
+        lines.append("- " + "; ".join(parts))
+    return lines
