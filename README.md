@@ -93,6 +93,14 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   na virada do dia, e nunca por cima de uma conversa já começada. A qualquer
   hora, "me dá o briefing" ou "resumo do dia" pede o mesmo. Pra desligar o
   automático, `FEAR_BRIEFING=false` no `.env`.
+- **Heartbeat discreto**: com o painel aberto, ele confere de minuto em
+  minuto se algo merece um pré-aviso curto — um lembrete vencendo em até
+  15 minutos ("daqui a 12 minutos: tirar a roupa") ou um compromisso da
+  agenda começando em até 30. No máximo um aviso a cada 45 minutos, cada
+  momento avisado uma vez só, nada entre 23h e 7h, e nunca por cima de uma
+  conversa. Segue o modo proativo do olhar: *fala* fala, *sussurro* só
+  mostra, *silencioso* nem avisa. Pra desligar, `FEAR_HEARTBEAT=false` no
+  `.env`.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de

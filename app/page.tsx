@@ -102,6 +102,7 @@ import {
 import { onPageShownChange, isPageShown, usePageShown } from "@/lib/page-visibility";
 import { useVoiceInput } from "@/lib/use-voice-input";
 import { useDueReminders } from "@/lib/reminders";
+import { useHeartbeat } from "@/lib/heartbeat";
 import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
 import type { DueReminder } from "@/lib/api";
@@ -508,6 +509,16 @@ export default function HomePage() {
     budgetRef.current.spend(now);
     deliverRemark(remark);
   };
+  // Heartbeat: a quiet server-side checklist (reminder about to come due,
+  // commitment starting soon) may earn one short pre-warning — at most one
+  // per 45 minutes, never in quiet hours, each moment once (fear/heartbeat).
+  // It follows the same proactive mode as gaze remarks: "fala" speaks it,
+  // "sussurro" only shows it, "silencioso" doesn't even claim it.
+  useHeartbeat({
+    active: Boolean(user) && pageVisible && proactiveMode !== "silencioso",
+    hold: gazeHoldRef.current,
+    onAnnouncement: deliverRemark,
+  });
   const gaze = useGaze({
     mode: gazeMode,
     visible: pageVisible,

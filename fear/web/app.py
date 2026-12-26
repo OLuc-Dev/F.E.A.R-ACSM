@@ -49,6 +49,7 @@ from fear.desktop_prefs import (
     save_prefs,
     set_autostart,
 )
+from fear.heartbeat import HeartbeatStore, claim_heartbeat
 from fear.input.wearable_taps import GestureName, WearableTapEvent, gesture_to_command
 from fear.library.reference_library import ReferenceLibrary
 from fear.logging_config import configure_logging
@@ -105,6 +106,13 @@ class DueRemindersResponse(BaseModel):
 
 class BriefingResponse(BaseModel):
     """Response body for GET /briefing (the spoken day summary on open)."""
+
+    text: str
+    enabled: bool
+
+
+class HeartbeatResponse(BaseModel):
+    """Response body for POST /heartbeat/claim ("" text = stay silent)."""
 
     text: str
     enabled: bool
@@ -308,6 +316,10 @@ def get_memory(request: Request) -> PersonalMemory:
 
 def get_reminders(request: Request) -> ReminderStore:
     return request.app.state.reminders
+
+
+def get_heartbeat(request: Request) -> HeartbeatStore:
+    return request.app.state.heartbeat
 
 
 def get_tts(request: Request) -> Any:
@@ -742,6 +754,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     security = Security(resolve_secret_key(settings))
     user_store = await asyncio.to_thread(UserStore, path=settings.users_db_path, security=security)
     reminders = await asyncio.to_thread(ReminderStore, settings.reminders_db_path)
+    heartbeat = await asyncio.to_thread(HeartbeatStore, settings.reminders_db_path)
     # Throttles auth attempts per client IP (in-memory, single-process).
     rate_limiter = RateLimiter(limit=10, window_seconds=60.0)
 
@@ -762,6 +775,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.security = security
     application.state.user_store = user_store
     application.state.reminders = reminders
+    application.state.heartbeat = heartbeat
     application.state.rate_limiter = rate_limiter
     application.state.tts = NaturalTTS()
     application.state.brain = AsyncConversationalBrain(
@@ -1208,6 +1222,32 @@ async def reminders_claim_due(
             for item in due
         ]
     )
+
+
+@app.post("/heartbeat/claim", response_model=HeartbeatResponse)
+async def heartbeat_claim(
+    request: Request,
+    user: User = Depends(get_current_user),
+    reminders: ReminderStore = Depends(get_reminders),
+    heartbeat: HeartbeatStore = Depends(get_heartbeat),
+    store: UserStore = Depends(get_user_store),
+    settings: Settings = Depends(get_settings),
+) -> HeartbeatResponse:
+    """One heartbeat checklist run: a pre-warning to speak now, or silence.
+
+    The panel polls this while open (never while anyone is talking) and
+    speaks the text if there is one. Claiming records the announcement, so
+    each reminder/commitment is pre-warned once and the interruption budget
+    (one per 45 minutes, quiet hours) holds across windows and restarts.
+    The calendar is the machine owner's integration, like the briefing.
+    """
+    if not settings.heartbeat:
+        return HeartbeatResponse(text="", enabled=False)
+    calendar = getattr(request.app.state, "calendar", None)
+    if calendar is not None and not await _is_owner(user, store, settings):
+        calendar = None
+    text = await claim_heartbeat(reminders, heartbeat, user.id, calendar=calendar)
+    return HeartbeatResponse(text=text, enabled=True)
 
 
 @app.get("/knowledge", response_model=KnowledgeListResponse)
