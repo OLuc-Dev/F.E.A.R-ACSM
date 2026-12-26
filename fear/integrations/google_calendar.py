@@ -97,6 +97,28 @@ class GoogleCalendarClient:
         events = await asyncio.to_thread(self._fetch, max_results)
         return self._format(events)
 
+    async def upcoming_events(self, max_results: int = 3) -> list[tuple[datetime, str]]:
+        """Next timed events as (start, title), soonest first.
+
+        The structured twin of ``upcoming`` for callers that reason about
+        *when* (the heartbeat's pre-warning). All-day events have no start
+        moment to count down to, so they are left out; empty when inert.
+        """
+        if self._service is None:
+            return []
+        events = await asyncio.to_thread(self._fetch, max_results)
+        parsed: list[tuple[datetime, str]] = []
+        for event in events:
+            raw = event.get("start", {}).get("dateTime")
+            if not raw:
+                continue
+            try:
+                start = datetime.fromisoformat(raw)
+            except ValueError:
+                continue
+            parsed.append((start, (event.get("summary") or "(sem título)").strip()))
+        return parsed
+
     def _fetch(self, max_results: int) -> list[dict[str, Any]]:
         now = datetime.now(UTC).isoformat()
         result = (

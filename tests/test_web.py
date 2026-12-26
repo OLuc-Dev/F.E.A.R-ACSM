@@ -20,12 +20,14 @@ from fear.brain.async_conversation import CommandResponse, StreamSession
 from fear.brain.local_models import LocalModel
 from fear.brain.models import FALLBACK_MODELS, ModelInfo
 from fear.config import DEFAULT_CHAT_MODEL, Settings
+from fear.heartbeat import HeartbeatStore
 from fear.memory.personal_memory import PersonalMemoryResult
 from fear.reminders import ReminderStore
 from fear.web import app as app_module
 from fear.web.app import (
     app,
     get_brain,
+    get_heartbeat,
     get_memory,
     get_rate_limiter,
     get_reference_library,
@@ -1349,3 +1351,23 @@ def test_briefing_requires_auth_and_speaks_the_day(client: TestClient) -> None:
 
     app.dependency_overrides[get_settings] = lambda: Settings(startup_briefing=False)
     assert client.get("/briefing", headers=headers).json() == {"text": "", "enabled": False}
+
+
+def test_heartbeat_claim_requires_auth_and_respects_the_switch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert client.post("/heartbeat/claim", json={}).status_code == 401
+    app.dependency_overrides[get_reminders] = lambda: ReminderStore()
+    app.dependency_overrides[get_heartbeat] = lambda: HeartbeatStore()
+
+    async def fake_claim(*args: object, **kwargs: object) -> str:
+        return "Daqui a 12 minutos: tirar a roupa."
+
+    monkeypatch.setattr(app_module, "claim_heartbeat", fake_claim)
+    _, headers = _register(client, "lucas.heartbeat@example.com")
+    body = client.post("/heartbeat/claim", json={}, headers=headers).json()
+    assert body == {"text": "Daqui a 12 minutos: tirar a roupa.", "enabled": True}
+
+    app.dependency_overrides[get_settings] = lambda: Settings(heartbeat=False)
+    body = client.post("/heartbeat/claim", json={}, headers=headers).json()
+    assert body == {"text": "", "enabled": False}

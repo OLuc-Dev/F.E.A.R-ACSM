@@ -344,6 +344,20 @@ export async function getBriefing(): Promise<Briefing> {
   return (await response.json()) as Briefing;
 }
 
+export interface Heartbeat {
+  text: string;
+  enabled: boolean;
+}
+
+// One heartbeat checklist run on the server; text is "" when F.E.A.R.
+// should stay silent (the common case), enabled=false when FEAR_HEARTBEAT
+// turns the pre-warnings off. Claiming records the announcement server-side,
+// so each moment is pre-warned once across windows.
+export async function claimHeartbeat(): Promise<Heartbeat> {
+  const response = await postJson("/heartbeat/claim", {});
+  return (await response.json()) as Heartbeat;
+}
+
 export async function resetConversation(): Promise<void> {
   await postJson("/conversation/reset", {});
 }
