@@ -27,6 +27,7 @@ import {
   Settings,
   Split,
   Square,
+  Terminal,
   Swords,
   Volume2,
   VolumeX,
@@ -45,6 +46,9 @@ import { AssistantMessage, SystemMessage, UserMessage } from "@/components/ui/me
 import { SettingsPanel, type Tab as SettingsTab } from "@/components/ui/settings-panel";
 import { type CoreMode } from "@/components/ui/reactor-core";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { BootSequence } from "@/components/ui/boot-sequence";
+import { ParticleOrb } from "@/components/ui/particle-orb";
+import { applyTerminalTheme, loadTerminalTheme } from "@/lib/terminal-theme";
 import { type HudReading, useHudCaptions, VoiceHud } from "@/components/ui/voice-hud";
 import {
   commentOnScreen,
@@ -275,6 +279,12 @@ export default function HomePage() {
   const [sysOpen, setSysOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
   const [modKey, setModKey] = useState("⌘");
+  const [terminalTheme, setTerminalTheme] = useState(false);
+  useEffect(() => {
+    const on = loadTerminalTheme();
+    setTerminalTheme(on);
+    if (on) applyTerminalTheme(true);
+  }, []);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // Hand gestures start off; the choice is remembered once made.
   const [gesturesOn, setGesturesOn] = useState(false);
@@ -1084,6 +1094,7 @@ export default function HomePage() {
     ];
     return (
       <main className="relative min-h-screen">
+        <BootSequence />
         <VoiceHud
           mode={coreMode}
           coreLabel={coreLabel}
@@ -1138,6 +1149,7 @@ export default function HomePage() {
 
   return (
     <main className="relative min-h-screen text-foreground">
+      <BootSequence />
       <Backdrop />
 
       <div className="relative mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-28 md:px-6">
@@ -1190,6 +1202,23 @@ export default function HomePage() {
               }`}
             >
               {voiceOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+            </button>
+            <button
+              onClick={() => {
+                const next = !terminalTheme;
+                setTerminalTheme(next);
+                applyTerminalTheme(next);
+              }}
+              aria-label="Tema terminal retrô"
+              aria-pressed={terminalTheme}
+              title={terminalTheme ? "Tema terminal: ligado" : "Tema terminal: desligado"}
+              className={`tap grid size-9 place-items-center rounded-full border transition ${
+                terminalTheme
+                  ? "border-emerald-400/60 bg-emerald-400/10 text-emerald-300"
+                  : "border-overlay/[0.08] bg-overlay/[0.03] text-muted-foreground hover:border-overlay/15 hover:text-foreground"
+              }`}
+            >
+              <Terminal className="size-4" />
             </button>
             <ThemeToggle />
             <button
@@ -1436,12 +1465,11 @@ export default function HomePage() {
                     the amber/metal core is calibrated for dark) and its edges
                     melt into the page instead of ending on a hard seam. */}
                 <div className="absolute inset-0 overflow-hidden rounded-[1.4rem] bg-[hsl(var(--stage))] [-webkit-mask-image:radial-gradient(120%_115%_at_50%_44%,#000_56%,transparent_100%)] [mask-image:radial-gradient(120%_115%_at_50%_44%,#000_56%,transparent_100%)]">
-                  <FearRobot
+                  <ParticleOrb
                     status={status}
-                    pulse={memoryTick}
-                    greetSignal={greetSignal}
-                    gaze={gazeRef}
-                    className="h-full"
+                    inputLevel={voice.state === "listening" ? voice.levelRef : continuous.levelRef}
+                    outputLevel={voiceLevel}
+                    className="h-full w-full"
                   />
                 </div>
               </div>

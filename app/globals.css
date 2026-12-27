@@ -295,3 +295,71 @@
   border: 0;
   border-top: 1px solid rgb(var(--overlay-rgb) / 0.1);
 }
+
+/* Retro terminal theme (video 1, idea #2): green on black, mono type, CRT
+   scanlines. The `terminal` class on <html> re-tones every variable at once;
+   removing it returns to the previous light/dark theme untouched. */
+.terminal {
+  --background: 120 30% 3%;
+  --foreground: 130 90% 78%;
+  --card: 120 25% 5%;
+  --card-foreground: 130 90% 78%;
+  --popover: 120 25% 5%;
+  --popover-foreground: 130 90% 78%;
+  --primary: 130 95% 55%;
+  --primary-foreground: 120 40% 5%;
+  --secondary: 120 20% 10%;
+  --secondary-foreground: 130 90% 78%;
+  --muted: 120 20% 10%;
+  --muted-foreground: 130 45% 58%;
+  --accent: 120 20% 12%;
+  --accent-foreground: 130 90% 78%;
+  --border: 130 40% 18%;
+  --input: 130 40% 18%;
+  --ring: 130 95% 55%;
+  --overlay-rgb: 110 255 160;
+  --brand-rgb: 74 255 140;
+  --brand-ink: 120 40% 5%;
+  --stage: 120 30% 3%;
+}
+.terminal body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+/* CRT scanlines + a faint flicker over the whole console. */
+.terminal body::after,
+.boot-scanlines::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 80;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px);
+  animation: fear-crt-flicker 4s steps(60) infinite;
+}
+.boot-scanlines::after {
+  position: absolute;
+  z-index: 1;
+}
+@keyframes fear-crt-flicker {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  48% {
+    opacity: 0.8;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  52% {
+    opacity: 0.82;
+  }
+}
+.boot-cursor {
+  animation: fear-boot-blink 700ms steps(1) infinite;
+}
+@keyframes fear-boot-blink {
+  50% {
+    opacity: 0;
+  }
+}
