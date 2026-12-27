@@ -125,6 +125,8 @@ export function SettingsPanel({
   hasOpenRouterKey = false,
   alwaysListen = false,
   onAlwaysListenChange,
+  wakeWord = false,
+  onWakeWordChange,
   voiceInterface = false,
   onVoiceInterfaceChange,
 }: {
@@ -141,6 +143,9 @@ export function SettingsPanel({
   // Listening as soon as the window opens (the switch shows when there's a voice).
   alwaysListen?: boolean;
   onAlwaysListenChange?: (on: boolean) => void;
+  // Wake word: only answer when called by name ("Fear, ...").
+  wakeWord?: boolean;
+  onWakeWordChange?: (on: boolean) => void;
   // The voice interface (JARVIS-style, no written chat) instead of the chat.
   voiceInterface?: boolean;
   onVoiceInterfaceChange?: (on: boolean) => void;
@@ -610,6 +615,20 @@ export function SettingsPanel({
                               Ligada, a tela é só para conversar: o núcleo no centro ouve você e fala com a
                               voz do F.E.A.R., com legendas do que está sendo dito — sem caixa de texto nem
                               histórico. Desligada, volta o chat escrito.
+                            </p>
+                          </>
+                        )}
+                        {status?.voice_input && onWakeWordChange && (
+                          <>
+                            <Switch
+                              checked={wakeWord}
+                              onChange={onWakeWordChange}
+                              label="Só responder quando chamar: “Fear”"
+                            />
+                            <p className="text-[11px] leading-4 text-muted-foreground/60">
+                              Ligado, ele ignora o resto da sala: só responde ao que começar com “Fear” (ex.:
+                              “Fear, que horas são?”) e ao que você falar logo depois, na mesma conversa.
+                              Desligado, responde a tudo que ouvir.
                             </p>
                           </>
                         )}

@@ -50,7 +50,10 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
     online* (desligada, a voz é sempre feita no PC), *Ouvir assim que abrir*
     (desligado, você clica no núcleo ou segura Ctrl+Espaço para falar) e
     *Interface só de voz* — desligada, volta o chat escrito, que também aparece
-    sozinho se não houver voz disponível.
+    sozinho se não houver voz disponível — e *Só responder quando chamar:
+    "Fear"* (wake word, desligado por padrão): ligado, ele ignora o resto da
+    sala e só responde ao que começar com "Fear" e ao que você falar logo
+    depois, na mesma conversa.
   - Ele ouve tudo perto do microfone: com música alta nas caixas de som ou
     outras pessoas conversando, pause o microfone ou use fone.
   - O que você fala vira texto no próprio PC (Whisper): o áudio do seu
