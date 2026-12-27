@@ -103,6 +103,7 @@ import { onPageShownChange, isPageShown, usePageShown } from "@/lib/page-visibil
 import { useVoiceInput } from "@/lib/use-voice-input";
 import { useDueReminders } from "@/lib/reminders";
 import { useHeartbeat } from "@/lib/heartbeat";
+import { createWakeGate, loadWakeWord, saveWakeWord } from "@/lib/wake-word";
 import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
 import type { DueReminder } from "@/lib/api";
@@ -375,6 +376,26 @@ export default function HomePage() {
   // and turns the microphone off whenever the window is hidden.
   const [alwaysListen, setAlwaysListen] = useState(true);
   useEffect(() => setAlwaysListen(loadAlwaysListen()), []);
+  // Wake word (opt-in): only sentences starting with "Fear" — or following
+  // within the conversation window — count; the rest of the room is ignored.
+  const [wakeWord, setWakeWord] = useState(false);
+  useEffect(() => setWakeWord(loadWakeWord()), []);
+  const wakeGateRef = useRef(createWakeGate());
+  const wakeWordRef = useRef(false);
+  wakeWordRef.current = wakeWord;
+  const sendHeard = (text: string) => {
+    if (!wakeWordRef.current) {
+      sendSpoken(text);
+      return;
+    }
+    const command = wakeGateRef.current.accept(text);
+    if (command === null) return; // not for F.E.A.R.: silence
+    if (command === "") {
+      notify("Ouvindo.");
+      return;
+    }
+    sendSpoken(command);
+  };
   const [listenPaused, setListenPaused] = useState(false);
   const pageVisible = usePageShown();
   const speaking = useSyncExternalStore(subscribeSpeaking, isSpeaking, () => false);
@@ -382,7 +403,7 @@ export default function HomePage() {
   const continuous = useContinuousListening({
     active: listensAlways && !listenPaused && pageVisible,
     hold: isBusy || speaking || voice.state !== "idle",
-    onTranscript: sendSpoken,
+    onTranscript: sendHeard,
     // Talking over F.E.A.R. cuts it off mid-sentence; it listens instead.
     onBargeIn: stop,
     onNotice: notify,
@@ -983,6 +1004,12 @@ export default function HomePage() {
           saveAlwaysListen(on);
           setAlwaysListen(on);
           setListenPaused(false);
+        }}
+        wakeWord={wakeWord}
+        onWakeWordChange={(on) => {
+          saveWakeWord(on);
+          setWakeWord(on);
+          wakeGateRef.current.reset();
         }}
         voiceInterface={voiceUi}
         onVoiceInterfaceChange={(on) => {
