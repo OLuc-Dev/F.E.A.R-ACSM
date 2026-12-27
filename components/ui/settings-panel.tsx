@@ -127,6 +127,12 @@ export function SettingsPanel({
   onAlwaysListenChange,
   wakeWord = false,
   onWakeWordChange,
+  presence = false,
+  onPresenceChange,
+  voiceId = false,
+  voiceProfileCount = 0,
+  onVoiceIdChange,
+  onVoiceIdReset,
   voiceInterface = false,
   onVoiceInterfaceChange,
 }: {
@@ -146,6 +152,14 @@ export function SettingsPanel({
   // Wake word: only answer when called by name ("Fear, ...").
   wakeWord?: boolean;
   onWakeWordChange?: (on: boolean) => void;
+  // Presence: webcam notices nobody is there; notices pause until return.
+  presence?: boolean;
+  onPresenceChange?: (on: boolean) => void;
+  // Voice ID: only the owner's voice becomes commands (local profile).
+  voiceId?: boolean;
+  voiceProfileCount?: number;
+  onVoiceIdChange?: (on: boolean) => void;
+  onVoiceIdReset?: () => void;
   // The voice interface (JARVIS-style, no written chat) instead of the chat.
   voiceInterface?: boolean;
   onVoiceInterfaceChange?: (on: boolean) => void;
@@ -630,6 +644,46 @@ export function SettingsPanel({
                               “Fear, que horas são?”) e ao que você falar logo depois, na mesma conversa.
                               Desligado, responde a tudo que ouvir.
                             </p>
+                          </>
+                        )}
+                        {onPresenceChange && (
+                          <>
+                            <Switch
+                              checked={presence}
+                              onChange={onPresenceChange}
+                              label="Presença: pausar avisos quando eu sair"
+                            />
+                            <p className="text-[11px] leading-4 text-muted-foreground/60">
+                              A webcam só responde “tem alguém aí?” neste computador, sem guardar imagem. Sem
+                              ninguém na frente por ~45s, lembretes e avisos esperam você voltar (e ele
+                              cumprimenta na volta). O estado aparece no painel Sistema → Presença.
+                            </p>
+                          </>
+                        )}
+                        {status?.voice_input && onVoiceIdChange && (
+                          <>
+                            <Switch
+                              checked={voiceId}
+                              onChange={onVoiceIdChange}
+                              label="Voice ID: só a minha voz"
+                            />
+                            <p className="text-[11px] leading-4 text-muted-foreground/60">
+                              Ligado, ele aprende o timbre da sua voz nas primeiras frases (ligue sozinho na
+                              sala) e ignora outra pessoa falando — a frase nem é transcrita. O perfil fica só
+                              neste computador, sem guardar áudio. Não é senha: voz parecida ou gravação pode
+                              enganar.
+                              {voiceProfileCount > 0
+                                ? ` Perfil com ${voiceProfileCount} frase${voiceProfileCount > 1 ? "s" : ""}.`
+                                : " Ainda sem perfil."}
+                            </p>
+                            {voiceProfileCount > 0 && onVoiceIdReset && (
+                              <button
+                                onClick={onVoiceIdReset}
+                                className="tap inline-flex h-8 items-center justify-center rounded-xl border border-overlay/10 bg-overlay/[0.04] px-3 text-xs text-foreground hover:bg-overlay/[0.08]"
+                              >
+                                Apagar perfil de voz e reaprender
+                              </button>
+                            )}
                           </>
                         )}
                         {status?.voice_input && onAlwaysListenChange && (

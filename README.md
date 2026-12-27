@@ -53,7 +53,12 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
     sozinho se não houver voz disponível — e *Só responder quando chamar:
     "Fear"* (wake word, desligado por padrão): ligado, ele ignora o resto da
     sala e só responde ao que começar com "Fear" e ao que você falar logo
-    depois, na mesma conversa.
+    depois, na mesma conversa; e *Voice ID: só a minha voz* (desligado por
+    padrão): ele aprende o timbre da sua voz nas primeiras frases — ligue
+    sozinho na sala — e ignora outra pessoa falando, sem nem transcrever. O
+    perfil é só uma impressão digital da voz guardada neste computador, sem
+    áudio; não é senha (voz parecida ou gravação pode enganar) e dá pra
+    apagar e reaprender nas configurações.
   - Ele ouve tudo perto do microfone: com música alta nas caixas de som ou
     outras pessoas conversando, pause o microfone ou use fone.
   - O que você fala vira texto no próprio PC (Whisper): o áudio do seu
@@ -240,7 +245,9 @@ nunca ligam o microfone, leem a agenda ou mexem no Spotify de quem hospeda.
   Lucas.", ou "Boa noite, Lucas. Faz umas 3 horas que você saiu."). Ele fica
   quieto se estiver respondendo ou ouvindo você. Nenhuma imagem é guardada ou
   sai do computador, e a câmera só fica ligada com a janela visível. O painel
-  Sistema mostra se você está aqui.
+  Sistema mostra se você está aqui. Com a presença ligada, avisos proativos
+  (lembretes, heartbeat, comentários de tela/olhar) esperam você voltar em
+  vez de falar com a cadeira vazia.
 - **Olhar (mouse e olho)**: o ícone de mira do dock alterna desligado →
   mouse → olho + mouse. No modo mouse, ele percebe onde o ponteiro descansa;
   no modo olho, a webcam (MediaPipe Face Landmarker, local, em worker) estima
