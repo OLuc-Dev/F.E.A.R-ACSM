@@ -108,6 +108,16 @@ import { useVoiceInput } from "@/lib/use-voice-input";
 import { useDueReminders } from "@/lib/reminders";
 import { useHeartbeat } from "@/lib/heartbeat";
 import { createWakeGate, loadWakeWord, saveWakeWord } from "@/lib/wake-word";
+import {
+  decodeWav,
+  judgeVoice,
+  loadVoiceId,
+  loadVoiceProfile,
+  saveVoiceId,
+  saveVoiceProfile,
+  voiceFingerprint,
+  type VoiceProfile,
+} from "@/lib/voice-id";
 import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
 import type { DueReminder } from "@/lib/api";
@@ -406,6 +416,31 @@ export default function HomePage() {
     }
     sendSpoken(command);
   };
+  // Voice ID (opt-in): a local voice profile (fingerprint only, no audio
+  // kept) so another person in the room doesn't become commands. The first
+  // sentences after switching it on enroll the profile.
+  const [voiceId, setVoiceId] = useState(false);
+  useEffect(() => setVoiceId(loadVoiceId()), []);
+  const voiceIdRef = useRef(false);
+  voiceIdRef.current = voiceId;
+  const voiceProfileRef = useRef<VoiceProfile | null>(null);
+  const [voiceProfileCount, setVoiceProfileCount] = useState(0);
+  useEffect(() => {
+    voiceProfileRef.current = loadVoiceProfile();
+    setVoiceProfileCount(voiceProfileRef.current?.count ?? 0);
+  }, []);
+  const acceptAudio = async (audio: Blob): Promise<boolean> => {
+    if (!voiceIdRef.current) return true;
+    const decoded = decodeWav(await audio.arrayBuffer());
+    const fingerprint = decoded ? voiceFingerprint(decoded.samples, decoded.sampleRate) : null;
+    const decision = judgeVoice(voiceProfileRef.current, fingerprint);
+    if (decision.profile.count !== voiceProfileRef.current?.count) {
+      voiceProfileRef.current = decision.profile;
+      saveVoiceProfile(decision.profile);
+      setVoiceProfileCount(decision.profile.count);
+    }
+    return decision.accept;
+  };
   const [listenPaused, setListenPaused] = useState(false);
   const pageVisible = usePageShown();
   const speaking = useSyncExternalStore(subscribeSpeaking, isSpeaking, () => false);
@@ -414,16 +449,44 @@ export default function HomePage() {
     active: listensAlways && !listenPaused && pageVisible,
     hold: isBusy || speaking || voice.state !== "idle",
     onTranscript: sendHeard,
+    acceptAudio,
     // Talking over F.E.A.R. cuts it off mid-sentence; it listens instead.
     onBargeIn: stop,
     onNotice: notify,
   });
+  // Presence: the webcam notices you sit down and get up; back after a while,
+  // F.E.A.R. waves and says hello — unless it's busy talking or you are.
+  const [presenceOn, setPresenceOn] = useState(false);
+  useEffect(() => setPresenceOn(loadPresencePreference()), []);
+  const presence = usePresence({
+    enabled: presenceOn,
+    onEvent: (event) => {
+      if (event.type !== "arrived" || !event.greet) return;
+      setGreetSignal((count) => count + 1);
+      const quiet =
+        isBusy ||
+        speaking ||
+        voice.state !== "idle" ||
+        continuous.state === "hearing" ||
+        continuous.state === "transcribing";
+      if (!quiet) startSpeaking().say(welcomeBack(event.awayMs, greetingName(user?.email ?? "")));
+    },
+  });
+  useEffect(() => {
+    if (presence.error) notify(presence.error);
+  }, [presence.error]);
+
+  // Away (presence on, nobody in front of the PC): proactive notices wait
+  // instead of talking to an empty chair — reminders announce on return,
+  // heartbeat/screen/gaze remarks are not spent.
+  const away = presenceOn && presence.state === "away";
   // Timers/reminders set by voice: when one comes due, F.E.A.R. speaks it in
   // the next quiet moment (never over itself or over you).
   const [nextReminder, setNextReminder] = useState<DueReminder | null>(null);
   useDueReminders({
     active: Boolean(user) && pageVisible,
     hold:
+      away ||
       isBusy ||
       speaking ||
       voice.state !== "idle" ||
@@ -481,6 +544,7 @@ export default function HomePage() {
   useScreenCommentator({
     active: screenMode === "watch" && Boolean(systemStatus?.screen) && pageVisible,
     hold:
+      away ||
       isBusy ||
       speaking ||
       voice.state !== "idle" ||
@@ -489,28 +553,6 @@ export default function HomePage() {
     glance: commentOnScreen,
     onRemark: (remark) => remarkRef.current(remark),
   });
-  // Presence: the webcam notices you sit down and get up; back after a while,
-  // F.E.A.R. waves and says hello — unless it's busy talking or you are.
-  const [presenceOn, setPresenceOn] = useState(false);
-  useEffect(() => setPresenceOn(loadPresencePreference()), []);
-  const presence = usePresence({
-    enabled: presenceOn,
-    onEvent: (event) => {
-      if (event.type !== "arrived" || !event.greet) return;
-      setGreetSignal((count) => count + 1);
-      const quiet =
-        isBusy ||
-        speaking ||
-        voice.state !== "idle" ||
-        continuous.state === "hearing" ||
-        continuous.state === "transcribing";
-      if (!quiet) startSpeaking().say(welcomeBack(event.awayMs, greetingName(user?.email ?? "")));
-    },
-  });
-  useEffect(() => {
-    if (presence.error) notify(presence.error);
-  }, [presence.error]);
-
   // Gaze: mouse dwell, or the webcam eye fused with the mouse. Interest and
   // confusion may earn a proactive remark, paid from an interruption budget
   // (cooldown + hourly cap, never while either side talks). Looking at
@@ -522,6 +564,7 @@ export default function HomePage() {
   const budgetRef = sharedBudgetRef;
   const gazeHoldRef = useRef(false);
   gazeHoldRef.current =
+    away ||
     isBusy ||
     speaking ||
     voice.state !== "idle" ||
@@ -546,7 +589,7 @@ export default function HomePage() {
   // It follows the same proactive mode as gaze remarks: "fala" speaks it,
   // "sussurro" only shows it, "silencioso" doesn't even claim it.
   useHeartbeat({
-    active: Boolean(user) && pageVisible && proactiveMode !== "silencioso",
+    active: Boolean(user) && pageVisible && !away && proactiveMode !== "silencioso",
     hold: gazeHoldRef.current,
     onAnnouncement: deliverRemark,
   });
@@ -1020,6 +1063,22 @@ export default function HomePage() {
           saveWakeWord(on);
           setWakeWord(on);
           wakeGateRef.current.reset();
+        }}
+        presence={presenceOn}
+        onPresenceChange={(on) => {
+          savePresencePreference(on);
+          setPresenceOn(on);
+        }}
+        voiceId={voiceId}
+        voiceProfileCount={voiceProfileCount}
+        onVoiceIdChange={(on) => {
+          saveVoiceId(on);
+          setVoiceId(on);
+        }}
+        onVoiceIdReset={() => {
+          voiceProfileRef.current = null;
+          saveVoiceProfile(null);
+          setVoiceProfileCount(0);
         }}
         voiceInterface={voiceUi}
         onVoiceInterfaceChange={(on) => {

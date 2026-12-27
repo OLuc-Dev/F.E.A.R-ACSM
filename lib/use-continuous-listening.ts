@@ -69,6 +69,8 @@ interface Options {
   hold: boolean;
   /** What was said, once transcribed. */
   onTranscript: (text: string) => void;
+  /** Voice ID gate: false drops the sentence before transcription. */
+  acceptAudio?: (audio: Blob) => Promise<boolean>;
   /** The person talked over F.E.A.R.: cut the reply and listen (barge-in). */
   onBargeIn?: () => void;
   /** Something worth telling the person (the microphone couldn't open). */
@@ -87,6 +89,7 @@ export function useContinuousListening({
   active,
   hold,
   onTranscript,
+  acceptAudio,
   onBargeIn,
   onNotice,
   transcribe = transcribeAudio,
@@ -105,8 +108,8 @@ export function useContinuousListening({
   const awaitingRef = useRef(false);
   const holdRef = useRef(hold);
   holdRef.current = hold;
-  const callbacks = useRef({ onTranscript, onBargeIn, onNotice, transcribe });
-  callbacks.current = { onTranscript, onBargeIn, onNotice, transcribe };
+  const callbacks = useRef({ onTranscript, acceptAudio, onBargeIn, onNotice, transcribe });
+  callbacks.current = { onTranscript, acceptAudio, onBargeIn, onNotice, transcribe };
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const graceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // When a click or key woke a microphone that was waiting for one.
@@ -141,6 +144,22 @@ export function useContinuousListening({
       const mic = micRef.current;
       if (!mic || gen !== micGenRef.current || stateRef.current === "transcribing") return;
       mic.pause(); // one thing at a time: what you said is answered first
+      // Voice ID (when on): another person's sentence is dropped here,
+      // before transcription — it never becomes text anywhere.
+      if (callbacks.current.acceptAudio) {
+        let accepted = true;
+        try {
+          accepted = await callbacks.current.acceptAudio(audio);
+        } catch {
+          accepted = true; // a broken gate must not lock the owner out
+        }
+        if (gen !== micGenRef.current) return;
+        if (!accepted) {
+          set("waiting");
+          listenAgain();
+          return;
+        }
+      }
       set("transcribing");
       const transcription = new AbortController();
       transcriptionRef.current = transcription;
