@@ -21,6 +21,9 @@ from fear.brain.local_models import LocalModel
 from fear.brain.models import FALLBACK_MODELS, ModelInfo
 from fear.config import DEFAULT_CHAT_MODEL, Settings
 from fear.heartbeat import HeartbeatStore
+from fear.memory.graph import MemoryGraph
+from fear.memory.graph import MemoryGraphEdge as GraphEdge
+from fear.memory.graph import MemoryGraphNode as GraphNode
 from fear.memory.personal_memory import PersonalMemoryResult
 from fear.reminders import ReminderStore
 from fear.web import app as app_module
@@ -111,6 +114,27 @@ class FakeMemory:
                 )
             )
         return items
+
+    def graph_for_user(self, user_id: str, limit: int = 120) -> MemoryGraph:
+        # Echo the scope back in the node ids so tests can prove the endpoint
+        # only ever asks for the caller's own graph, capped at `limit`.
+        nodes = [
+            GraphNode(
+                id=f"{user_id}-m-{index}",
+                text="uma lembrança",
+                source="voice",
+                timestamp=1.0,
+                first_seen=1.0,
+                mentions=2,
+            )
+            for index in range(min(limit, 3))
+        ]
+        edges = (
+            [GraphEdge(source=nodes[0].id, target=nodes[1].id, similarity=0.9)]
+            if len(nodes) > 1
+            else []
+        )
+        return MemoryGraph(nodes=nodes, edges=edges, total=3, limit=limit)
 
     def forget_for_user(self, memory_id: str, user_id: str) -> bool:
         # The real ownership check lives in the store (integration-tested). Here
@@ -407,6 +431,41 @@ def test_memory_can_include_assistant_replies(client: TestClient) -> None:
     body = client.get("/memory?include_assistant_replies=true", headers=headers).json()
     sources = [item["source"] for item in body["memories"]]
     assert "assistant_reply" in sources
+
+
+def test_memory_graph_requires_auth(client: TestClient) -> None:
+    assert client.get("/memory/graph").status_code == 401
+
+
+def test_memory_graph_for_the_owner(client: TestClient) -> None:
+    # The first registered user owns this machine, so they get their graph —
+    # scoped to their own id, with nodes, edges, total and limit.
+    user, headers = _register(client)
+    response = client.get("/memory/graph", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 3
+    assert body["limit"] == 120
+    assert len(body["nodes"]) == 3
+    assert all(node["id"].startswith(f"{user['id']}-") for node in body["nodes"])
+    assert body["nodes"][0]["mentions"] == 2
+    assert body["edges"][0]["similarity"] == 0.9
+
+
+def test_memory_graph_is_owner_only(client: TestClient) -> None:
+    _register(client)  # the owner
+    _, other_headers = _register(client, email="outra@example.com")
+    response = client.get("/memory/graph", headers=other_headers)
+    assert response.status_code == 403
+
+
+def test_memory_graph_limit_is_validated(client: TestClient) -> None:
+    _, headers = _register(client)
+    body = client.get("/memory/graph?limit=2", headers=headers).json()
+    assert len(body["nodes"]) == 2
+    assert body["limit"] == 2
+    assert client.get("/memory/graph?limit=121", headers=headers).status_code == 422
+    assert client.get("/memory/graph?limit=0", headers=headers).status_code == 422
 
 
 def test_memory_forget_delegates_to_store_ownership(client: TestClient) -> None:

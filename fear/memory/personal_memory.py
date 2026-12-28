@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fear.memory.embedding import LocalEmbedding
+from fear.memory.graph import MAX_GRAPH_NODES, MemoryGraph, build_memory_graph
 
 
 @dataclass(slots=True)
@@ -337,6 +338,54 @@ class PersonalMemory:
         """
         exclude = None if include_assistant_replies else {"assistant_reply"}
         return self._recent(self._scope(user_id, None), n_results, exclude_sources=exclude)
+
+    def graph_for_user(self, user_id: str, limit: int = MAX_GRAPH_NODES) -> MemoryGraph:
+        """The visual memory graph for one user: nodes + related-subject edges.
+
+        Reads the embeddings already stored in Chroma (no model call, no new
+        vectors) and links memories whose cosine similarity clears the graph
+        threshold. Scoped twice over: the Chroma ``where`` asks only for this
+        user's memories, and every row's metadata is re-checked in Python, so
+        another user's (or an unowned) memory can never surface as a node or
+        an edge endpoint. An empty ``user_id`` gets an empty graph.
+        """
+        capped = max(0, min(limit, MAX_GRAPH_NODES))
+        if not user_id or capped == 0:
+            return MemoryGraph(nodes=[], edges=[], total=0, limit=capped)
+
+        raw = self._collection.get(
+            where={"user_id": user_id},
+            include=["documents", "metadatas", "embeddings"],
+        )
+        documents = raw.get("documents", []) or []
+        metadatas = raw.get("metadatas", []) or []
+        # Chroma returns embeddings as a numpy array: `or []` would raise on
+        # its ambiguous truth value, so check for None explicitly.
+        embeddings = raw.get("embeddings")
+        if embeddings is None:
+            embeddings = []
+        ids = raw.get("ids", []) or []
+
+        items: list[tuple[PersonalMemoryResult, list[float] | None]] = []
+        for index, document in enumerate(documents):
+            metadata = metadatas[index] if index < len(metadatas) else {}
+            if not self._owns(metadata, user_id):
+                continue  # belt and braces: never trust the filter alone
+            memory_id = str(ids[index]) if index < len(ids) else ""
+            embedding: list[float] | None = None
+            if index < len(embeddings) and embeddings[index] is not None:
+                try:
+                    # Chroma may hand back numpy arrays; normalize to floats.
+                    vector = embeddings[index]
+                    if hasattr(vector, "tolist"):
+                        vector = vector.tolist()
+                    embedding = [float(value) for value in vector]
+                except (TypeError, ValueError):
+                    embedding = None
+            result = self._result_from_document(str(document), metadata, None, memory_id)
+            items.append((result, embedding))
+
+        return build_memory_graph(items, limit=capped)
 
     def _recent(
         self,

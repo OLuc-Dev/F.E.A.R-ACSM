@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -89,6 +89,34 @@ class MemoryResponse(BaseModel):
 
     speaker: str
     memories: list[dict[str, object]]
+
+
+class MemoryGraphNode(BaseModel):
+    """One memory as a node of GET /memory/graph."""
+
+    id: str
+    text: str
+    source: str
+    timestamp: float
+    first_seen: float
+    mentions: int
+
+
+class MemoryGraphEdge(BaseModel):
+    """A related-subject link between two graph nodes."""
+
+    source: str
+    target: str
+    similarity: float
+
+
+class MemoryGraphResponse(BaseModel):
+    """Response body for GET /memory/graph (``total`` = eligible memories)."""
+
+    nodes: list[MemoryGraphNode]
+    edges: list[MemoryGraphEdge]
+    total: int
+    limit: int
 
 
 class DueReminder(BaseModel):
@@ -1135,6 +1163,47 @@ async def memory_list(
             {"id": item.id, "text": item.text, "source": item.source, "timestamp": item.timestamp}
             for item in facts
         ],
+    )
+
+
+@app.get("/memory/graph", response_model=MemoryGraphResponse)
+async def memory_graph(
+    limit: int = Query(120, ge=1, le=120),
+    user: User = Depends(get_current_user),
+    memory: PersonalMemory = Depends(get_memory),
+    store: UserStore = Depends(get_user_store),
+    settings: Settings = Depends(get_settings),
+) -> MemoryGraphResponse:
+    """The owner's memories as a visual graph: nodes + related-subject edges.
+
+    Owner-only, like the other machine-facing views: the map is built from
+    the embeddings already stored for the owner's own memories (no model
+    call), capped at the most recent/reinforced ``limit`` nodes. The store
+    scopes strictly to the caller's ``user_id``, so no other user's memory
+    can appear as a node or an edge endpoint.
+    """
+    await _require_owner(
+        user, store, settings, detail="Só o dono deste F.E.A.R. pode ver o grafo de memórias."
+    )
+    graph = await asyncio.to_thread(memory.graph_for_user, user.id, limit)
+    return MemoryGraphResponse(
+        nodes=[
+            MemoryGraphNode(
+                id=node.id,
+                text=node.text,
+                source=node.source,
+                timestamp=node.timestamp,
+                first_seen=node.first_seen,
+                mentions=node.mentions,
+            )
+            for node in graph.nodes
+        ],
+        edges=[
+            MemoryGraphEdge(source=edge.source, target=edge.target, similarity=edge.similarity)
+            for edge in graph.edges
+        ],
+        total=graph.total,
+        limit=graph.limit,
     )
 
 

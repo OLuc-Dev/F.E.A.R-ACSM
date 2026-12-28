@@ -33,7 +33,31 @@ export const MEMORY_COPY = {
   // Consulted ids can point past this view (the list is capped; entries can be
   // deleted) — say so instead of inventing data.
   consultedMissingNote: "Algumas memórias consultadas podem não aparecer nesta visão.",
+  // The visual graph view (Lista | Grafo toggle in the memory tab).
+  viewList: "Lista",
+  viewGraph: "Grafo",
+  graphHint: "Cada ponto é uma memória; as linhas ligam assuntos parecidos. Toque num ponto para ver.",
+  graphEmpty: "Ainda não há memórias para desenhar o grafo.",
+  graphEmptySupport: "Conforme você conversa, as lembranças aparecem aqui ligadas por assunto.",
+  graphLoadError: "Não consegui carregar o grafo de memórias.",
+  graphOwnerOnly: "O grafo de memórias é só do dono deste F.E.A.R.",
+  graphSearchPlaceholder: "Buscar no grafo…",
+  graphNoResults: "Nenhuma memória com esse texto no grafo.",
+  graphSelectHint: "Toque num ponto para ver a memória e o que se liga a ela.",
+  graphRelated: "Ligada a",
+  graphIsolated: "Sem ligação com outras memórias por enquanto.",
 } as const;
+
+/** "Mostrando 120 de 340 memórias" — only when the node cap actually hid some. */
+export function graphTruncationNote(shown: number, total: number): string | null {
+  if (total <= shown) return null;
+  return `Mostrando as ${shown} memórias mais recentes e reforçadas, de ${total}.`;
+}
+
+/** "mencionada 3×" for a reinforced memory; null for a single mention. */
+export function mentionsLabel(mentions: number): string | null {
+  return mentions > 1 ? `mencionada ${mentions}×` : null;
+}
 
 /** Chip label for a reply that consulted `count` memories (count > 0). */
 export function consultedChipLabel(count: number): string {
