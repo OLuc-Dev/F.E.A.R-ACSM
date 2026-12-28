@@ -203,6 +203,13 @@ nunca ligam o microfone, leem a agenda ou mexem no Spotify de quem hospeda.
   (`FEAR_DEPTH_MODE`); `FEAR_FAST_CHAT_MODEL` / `FEAR_DEEP_CHAT_MODEL`
   roteiam modelo rápido para o simples e forte para o complexo, se definidos.
 - **Memória persistente por interlocutor** (`PersonalMemory`, ChromaDB).
+- **Grafo de memórias visual**: em **Configuração → Memória**, a alternância
+  **Lista | Grafo** desenha cada memória como um ponto e liga com linhas os
+  assuntos parecidos (similaridade dos embeddings já guardados, sem modelo
+  novo e sem custo). Busca destaca os pontos, tocar num ponto mostra o texto,
+  a data, quantas vezes foi mencionada e as memórias ligadas a ela. Mostra até
+  as 120 memórias mais recentes e reforçadas, só do dono deste F.E.A.R.
+  (`GET /memory/graph`).
 - **Fontes de conhecimento por conta**: pelo painel **Configuração** (ícone de
   engrenagem / app no dock) você adiciona conhecimento por texto colado. Tudo é
   indexado na `ReferenceLibrary` (isolado por usuário) e F.E.A.R. consulta sozinho
@@ -335,6 +342,7 @@ FEAR_ENABLE_VOICE_LISTENER=1 FEAR_ENABLE_CLAP_DETECTOR=1 python main.py
 | POST   | `/command/stream`     | Mesma entrada; resposta em streaming (texto).|
 | POST   | `/conversation/reset` | Limpa a janela de diálogo de um interlocutor. |
 | GET    | `/memory/{speaker}`   | Memórias recentes de um interlocutor.       |
+| GET    | `/memory/graph`       | Grafo visual das memórias do dono: nós + ligações por assunto (`?limit=` até 120; só o dono). |
 | GET    | `/knowledge`          | Fontes de conhecimento indexadas (painel Configuração). |
 | POST   | `/knowledge/text`     | `{name, content}` → indexa um texto como fonte. |
 | POST   | `/knowledge/path`     | `{path, source?}` → indexa pasta/arquivo `.md` local. |

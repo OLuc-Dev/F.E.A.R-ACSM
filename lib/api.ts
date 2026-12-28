@@ -53,6 +53,36 @@ export interface ForgetResult {
   id: string;
 }
 
+/** One memory as a node of the visual memory graph (owner only). */
+export interface MemoryGraphNode {
+  id: string;
+  /** Summary text (the backend truncates long memories). */
+  text: string;
+  source: string;
+  /** Last time the memory was (re)stated, epoch seconds. */
+  timestamp: number;
+  /** First time it was stored, epoch seconds. */
+  first_seen: number;
+  /** How many times it was stated — reinforcement. */
+  mentions: number;
+}
+
+/** A related-subject link between two graph nodes. */
+export interface MemoryGraphEdge {
+  source: string;
+  target: string;
+  /** Cosine similarity of the stored embeddings, 0..1. */
+  similarity: number;
+}
+
+export interface MemoryGraphResponse {
+  nodes: MemoryGraphNode[];
+  edges: MemoryGraphEdge[];
+  /** Eligible memories before the node cap. */
+  total: number;
+  limit: number;
+}
+
 export interface StatusResponse {
   assistant: string;
   openrouter: boolean;
@@ -304,6 +334,15 @@ export async function getMemory(): Promise<MemoryResponse> {
 // Returns the backend's verdict: `forgotten` is false when the server refused
 // (e.g. a claimed memory whose id predates accounts), so the UI can surface a
 // recoverable failure instead of a silent success.
+// The visual memory graph: the owner's memories as nodes, linked by subject
+// similarity over the embeddings already stored (no model call). Owner-only
+// on the backend — a non-owner session gets a 403 ApiError.
+export async function getMemoryGraph(limit = 120): Promise<MemoryGraphResponse> {
+  const response = await apiFetch(`/memory/graph?limit=${limit}`);
+  if (!response.ok) throw new ApiError(await errorDetail(response), response.status);
+  return (await response.json()) as MemoryGraphResponse;
+}
+
 export async function forgetMemory(memoryId: string): Promise<ForgetResult> {
   const response = await postJson("/memory/forget", { memory_id: memoryId });
   return (await response.json()) as ForgetResult;

@@ -51,15 +51,16 @@ vi.mock("framer-motion", async () => {
 // its own return value (which replaces the previous), and call counts use deltas.
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, getMemory: vi.fn(), forgetMemory: vi.fn() };
+  return { ...actual, getMemory: vi.fn(), forgetMemory: vi.fn(), getMemoryGraph: vi.fn() };
 });
 
-import { forgetMemory, getMemory, type MemoryItem } from "@/lib/api";
+import { forgetMemory, getMemory, getMemoryGraph, type MemoryItem } from "@/lib/api";
 import { MEMORY_COPY } from "@/lib/memory-helpers";
 import { MemoryTab } from "@/components/ui/memory-tab";
 
 const getMem = vi.mocked(getMemory);
 const forget = vi.mocked(forgetMemory);
+const getGraph = vi.mocked(getMemoryGraph);
 
 const item = (id: string, text: string, source: string): MemoryItem => ({
   id,
@@ -346,5 +347,40 @@ describe("MemoryTab — consulted highlight", () => {
     expect(screen.queryByText("resposta interna")).toBeNull(); // still hidden
     // Its id counts as "not in this view" — the honest note appears instead.
     expect(screen.getByText(MEMORY_COPY.consultedMissingNote)).toBeTruthy();
+  });
+});
+
+// --- grafo de memórias visual: Lista | Grafo toggle ---
+
+describe("MemoryTab — graph view toggle", () => {
+  it("opens the graph only when Grafo is pressed, and returns to the list", async () => {
+    withMemories([item("a", "gosto de café forte", "conversation")]);
+    getGraph.mockResolvedValue({
+      nodes: [
+        {
+          id: "a",
+          text: "gosto de café forte",
+          source: "conversation",
+          timestamp: Date.now() / 1000,
+          first_seen: Date.now() / 1000,
+          mentions: 1,
+        },
+      ],
+      edges: [],
+      total: 1,
+      limit: 120,
+    });
+    const before = getGraph.mock.calls.length;
+    render(<MemoryTab speaker="Lucas" />);
+    await screen.findByText("gosto de café forte");
+    expect(getGraph.mock.calls.length).toBe(before); // no fetch until opened
+
+    fireEvent.click(screen.getByRole("button", { name: MEMORY_COPY.viewGraph }));
+    expect(await screen.findByText(MEMORY_COPY.graphHint)).toBeTruthy();
+    expect(getGraph.mock.calls.length).toBe(before + 1);
+
+    fireEvent.click(screen.getByRole("button", { name: MEMORY_COPY.viewList }));
+    expect(await screen.findByText("gosto de café forte")).toBeTruthy();
+    expect(screen.queryByText(MEMORY_COPY.graphHint)).toBeNull();
   });
 });
