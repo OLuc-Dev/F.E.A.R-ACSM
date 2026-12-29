@@ -120,6 +120,9 @@ import {
 } from "@/lib/voice-id";
 import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
+import { RoutineChip } from "@/components/ui/routine-chip";
+import { useRoutine } from "@/lib/routines";
+import { saveProactiveModeRemote } from "@/lib/api";
 import type { DueReminder } from "@/lib/api";
 
 const FearRobot = dynamic(() => import("@/components/ui/fear-robot").then((module) => module.FearRobot), {
@@ -561,6 +564,15 @@ export default function HomePage() {
   useEffect(() => setGazeMode(loadGazeMode()), []);
   const [proactiveMode, setProactiveMode] = useState<ProactiveMode>("sussurro");
   useEffect(() => setProactiveMode(loadProactiveMode()), []);
+  // Named routines ("modo trabalho/foco/descanso") switch by voice on the
+  // server; the panel follows the proactive mode they set and shows a chip.
+  const routineLabel = useRoutine({
+    active: Boolean(user) && pageVisible,
+    onProactive: (mode) => {
+      saveProactiveMode(mode);
+      setProactiveMode(mode);
+    },
+  });
   const budgetRef = sharedBudgetRef;
   const gazeHoldRef = useRef(false);
   gazeHoldRef.current =
@@ -1006,6 +1018,8 @@ export default function HomePage() {
           const next = nextProactiveMode(proactiveMode);
           saveProactiveMode(next);
           setProactiveMode(next);
+          // Record it server-side too, so a routine restores this choice.
+          void saveProactiveModeRemote(next).catch(() => undefined);
         }}
         onCalibrate={gaze.startCalibration}
         onTurnOff={() => {
@@ -1015,6 +1029,7 @@ export default function HomePage() {
       />
       {gaze.calibration && <GazeCalibration state={gaze.calibration} onCancel={gaze.cancelCalibration} />}
       <ReminderChip next={nextReminder} />
+      <RoutineChip label={routineLabel} />
       <MacOSDock
         apps={fearApps}
         onAppClick={(appId) => {

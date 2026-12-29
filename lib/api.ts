@@ -397,6 +397,26 @@ export async function claimHeartbeat(): Promise<Heartbeat> {
   return (await response.json()) as Heartbeat;
 }
 
+export interface RoutineState {
+  active: string;
+  label: string;
+  proactive_mode: string;
+}
+
+// The active named routine ("modo trabalho/foco/descanso") and the proactive
+// mode the panel should follow; polled while the panel is open.
+export async function getRoutineState(): Promise<RoutineState> {
+  const response = await apiFetch("/routines");
+  if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+  return (await response.json()) as RoutineState;
+}
+
+// Record a manual proactive choice server-side, so a routine captures and
+// later restores the mode actually in effect.
+export async function saveProactiveModeRemote(mode: string): Promise<void> {
+  await postJson("/routines/proactive", { mode });
+}
+
 export async function resetConversation(): Promise<void> {
   await postJson("/conversation/reset", {});
 }

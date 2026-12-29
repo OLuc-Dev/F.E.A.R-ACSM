@@ -22,6 +22,7 @@ from fear.attention import (
 from fear.brain.depth import (
     DEFAULT_DEPTH_MODE,
     DEPTH_MODES,
+    DepthMode,
     DepthPlan,
     parse_depth_mode_command,
     plan_reply,
@@ -46,6 +47,7 @@ from fear.memory.personal_memory import (
     normalize_memory_text,
 )
 from fear.reminders import ReminderService, ReminderStore
+from fear.routines import RoutineService
 
 if TYPE_CHECKING:
     from fear.integrations.google_calendar import GoogleCalendarClient
@@ -214,6 +216,7 @@ class AsyncConversationalBrain:
         calendar: GoogleCalendarClient | None = None,
         reminders: ReminderStore | None = None,
         instant_commands: InstantLocalCommands | None = None,
+        routines: RoutineService | None = None,
     ) -> None:
         self.settings = settings
         self.memory = memory
@@ -226,6 +229,11 @@ class AsyncConversationalBrain:
         # Instant local commands (time, volume, opening an app): resolved
         # on the spot, before any model candidate is even looked up.
         self.instant = instant_commands or InstantLocalCommands()
+        # Named routines ("modo trabalho/foco/descanso"): deterministic like
+        # the instant commands, state in the desktop prefs file.
+        self.routines = routines or RoutineService(
+            settings.desktop_settings_path, instant=self.instant
+        )
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -342,6 +350,32 @@ class AsyncConversationalBrain:
             reply=reply, speaker=speaker, remembered=False, depth_mode_changed=mode
         )
 
+    async def _routine_reply(
+        self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
+    ) -> CommandResponse | None:
+        """Handle a named-routine command without calling a model.
+
+        Routines act on this machine, so only its owner (or a single-user
+        run) gets them — the same gate as instant volume/app commands.
+        """
+        result = self.routines.handle(
+            text,
+            allow_machine=user is None or user.is_owner,
+            current_depth=self._depth_mode_for(user),
+        )
+        if result is None:
+            return None
+        if user is None and result.depth_mode_changed:
+            self._depth_mode = cast(DepthMode, result.depth_mode_changed)
+        await self._remember(text, speaker, "routine", scope)
+        self._record_turn(history_key, text, result.reply)
+        return CommandResponse(
+            reply=result.reply,
+            speaker=speaker,
+            remembered=True,
+            depth_mode_changed=result.depth_mode_changed,
+        )
+
     async def _instant_reply(
         self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
     ) -> str | None:
@@ -378,6 +412,11 @@ class AsyncConversationalBrain:
         depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
         if depth_reply is not None:
             return depth_reply
+        routine_reply = await self._routine_reply(
+            clean_text, clean_speaker, scope, history_key, user
+        )
+        if routine_reply is not None:
+            return routine_reply
         instant_reply = await self._instant_reply(
             clean_text, clean_speaker, scope, history_key, user
         )
@@ -522,6 +561,13 @@ class AsyncConversationalBrain:
         if depth_reply is not None:
             return StreamSession(
                 [], _single_chunk(depth_reply.reply), depth_reply.depth_mode_changed
+            )
+        routine_reply = await self._routine_reply(
+            clean_text, clean_speaker, scope, history_key, user
+        )
+        if routine_reply is not None:
+            return StreamSession(
+                [], _single_chunk(routine_reply.reply), routine_reply.depth_mode_changed
             )
         instant_reply = await self._instant_reply(
             clean_text, clean_speaker, scope, history_key, user
