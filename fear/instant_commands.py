@@ -149,6 +149,10 @@ def _normalize(text: str) -> str:
     return folded
 
 
+# Shared with fear/routines.py, whose commands anchor exactly like these.
+normalize_utterance = _normalize
+
+
 _TIME = re.compile(
     r"(?:que|quantas) horas (?:que )?(?:sao|e)(?: agora)?"
     r"|agora (?:que|quantas) horas (?:sao|e)"
@@ -359,6 +363,26 @@ class InstantLocalCommands:
         if command.kind == "open_app":
             return self._open_app(command.app)
         return self._volume(command)
+
+    def open_app(self, app_id: str) -> bool:
+        """Open one allowlisted app (routines reuse the same allowlist)."""
+        try:
+            return bool(self._launch(app_id))
+        except Exception:
+            return False
+
+    def set_volume_percent(self, percent: int) -> bool:
+        """Walk the volume to about ``percent``; False off Windows."""
+        if self._press is None:
+            return False
+        try:
+            for _ in range(_FULL_RANGE_PRESSES):
+                self._press(VK_VOLUME_DOWN)
+            for _ in range(round(min(max(percent, 0), 100) / _STEP_PERCENT)):
+                self._press(VK_VOLUME_UP)
+        except Exception:
+            return False
+        return True
 
     def _volume(self, command: InstantCommand) -> str:
         if self._press is None:

@@ -56,6 +56,7 @@ from fear.logging_config import configure_logging
 from fear.memory.embedding import LocalEmbedding
 from fear.memory.personal_memory import PersonalMemory
 from fear.reminders import ReminderStore
+from fear.routines import RoutineService
 from fear.web.ratelimit import RateLimiter
 
 if TYPE_CHECKING:
@@ -144,6 +145,21 @@ class HeartbeatResponse(BaseModel):
 
     text: str
     enabled: bool
+
+
+class RoutineStateResponse(BaseModel):
+    """Response body for GET /routines: the active named routine ("" = none)
+    and the proactive mode the panel should follow."""
+
+    active: str
+    label: str
+    proactive_mode: str
+
+
+class ProactiveModeUpdate(BaseModel):
+    """The panel's manual proactive choice, recorded for routines to restore."""
+
+    mode: str
 
 
 class ForgetRequest(BaseModel):
@@ -1317,6 +1333,37 @@ async def heartbeat_claim(
         calendar = None
     text = await claim_heartbeat(reminders, heartbeat, user.id, calendar=calendar)
     return HeartbeatResponse(text=text, enabled=True)
+
+
+@app.get("/routines", response_model=RoutineStateResponse)
+async def routines_state(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> RoutineStateResponse:
+    """The active named routine, for the panel's chip and proactive mode.
+
+    The panel polls this while open: a routine switched by voice changes the
+    proactive mode here, and the panel follows it.
+    """
+    routines: RoutineService = request.app.state.brain.routines
+    return RoutineStateResponse(**await asyncio.to_thread(routines.state))
+
+
+@app.post("/routines/proactive", response_model=RoutineStateResponse)
+async def routines_proactive(
+    payload: ProactiveModeUpdate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+    settings: Settings = Depends(get_settings),
+) -> RoutineStateResponse:
+    """Record the owner's manual proactive choice (owner only: it is this
+    machine's panel behaviour a routine later restores)."""
+    await _require_owner(user, store, settings, "Só o dono deste F.E.A.R. muda os avisos.")
+    routines: RoutineService = request.app.state.brain.routines
+    if not await asyncio.to_thread(routines.set_proactive_mode, payload.mode.strip().lower()):
+        raise HTTPException(status_code=422, detail="Modo de avisos inválido.")
+    return RoutineStateResponse(**await asyncio.to_thread(routines.state))
 
 
 @app.get("/knowledge", response_model=KnowledgeListResponse)

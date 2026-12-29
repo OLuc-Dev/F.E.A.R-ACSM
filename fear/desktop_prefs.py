@@ -23,6 +23,13 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 class DesktopPrefs:
     claps: bool = False
     obsidian_vault: str = ""
+    # Named routines ("modo trabalho/foco/descanso", fear/routines.py): the
+    # active one, the proactive mode the panel should follow, and the modes
+    # to restore when the routine ends. Empty strings: no routine / default.
+    active_routine: str = ""
+    proactive_mode: str = ""
+    routine_previous_depth_mode: str = ""
+    routine_previous_proactive_mode: str = ""
 
 
 def load_prefs(path: str | Path) -> DesktopPrefs:
@@ -36,6 +43,10 @@ def load_prefs(path: str | Path) -> DesktopPrefs:
     return DesktopPrefs(
         claps=bool(raw.get("claps", False)),
         obsidian_vault=str(raw.get("obsidian_vault", "") or ""),
+        active_routine=str(raw.get("active_routine", "") or ""),
+        proactive_mode=str(raw.get("proactive_mode", "") or ""),
+        routine_previous_depth_mode=str(raw.get("routine_previous_depth_mode", "") or ""),
+        routine_previous_proactive_mode=str(raw.get("routine_previous_proactive_mode", "") or ""),
     )
 
 
