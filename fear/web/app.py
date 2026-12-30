@@ -1326,6 +1326,17 @@ async def heartbeat_claim(
     (one per 45 minutes, quiet hours) holds across windows and restarts.
     The calendar is the machine owner's integration, like the briefing.
     """
+    # The nightly Obsidian diary rides this poll (silently, owner only,
+    # from 21h; the write itself no-ops when nothing changed), so it works
+    # even with the heartbeat pre-warnings turned off.
+    brain = getattr(request.app.state, "brain", None)
+    if settings.diary and brain is not None and await _is_owner(user, store, settings):
+        try:
+            await asyncio.to_thread(
+                brain.diary.maybe_write_tonight, user.id, vault=brain.diary_vault()
+            )
+        except Exception:
+            logger.exception("Could not write tonight's Obsidian diary")
     if not settings.heartbeat:
         return HeartbeatResponse(text="", enabled=False)
     calendar = getattr(request.app.state, "calendar", None)

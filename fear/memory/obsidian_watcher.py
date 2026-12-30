@@ -87,6 +87,8 @@ class ObsidianMarkdownHandler(FileSystemEventHandler):
     def index_markdown_file(self, path: Path) -> None:
         """Read a Markdown file, split it into paragraphs, and store each paragraph."""
         raw_text = path.read_text(encoding="utf-8", errors="ignore")
+        if is_fear_diary(raw_text):
+            return  # F.E.A.R.'s own diary: indexing it would feed memory back
         content = strip_yaml_frontmatter(raw_text)
         owner_id = self.user_id()
 
@@ -97,6 +99,12 @@ class ObsidianMarkdownHandler(FileSystemEventHandler):
                 source=self.source,
                 user_id=owner_id,
             )
+
+
+def is_fear_diary(text: str) -> bool:
+    """Whether a note is F.E.A.R.'s own diary (frontmatter ``fear_diary: true``)."""
+    match = FRONTMATTER_RE.match(text)
+    return bool(match and re.search(r"^fear_diary:\s*true\s*$", match.group(0), re.MULTILINE))
 
 
 def strip_yaml_frontmatter(text: str) -> str:
