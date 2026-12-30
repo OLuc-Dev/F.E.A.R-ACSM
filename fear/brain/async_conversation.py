@@ -39,6 +39,8 @@ from fear.brain.models import (
 )
 from fear.briefing import build_briefing, is_briefing_request
 from fear.config import Settings
+from fear.desktop_prefs import load_prefs
+from fear.diary import DiaryService, is_diary_command
 from fear.instant_commands import InstantLocalCommands
 from fear.library.reference_library import ReferenceLibrary
 from fear.memory.personal_memory import (
@@ -234,6 +236,10 @@ class AsyncConversationalBrain:
         self.routines = routines or RoutineService(
             settings.desktop_settings_path, instant=self.instant
         )
+        # Obsidian diary ("escreve o diário de hoje"): deterministic, local,
+        # from the day's memories; the vault is resolved per write so a
+        # settings-panel change applies without a restart.
+        self.diary = DiaryService(memory)
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -376,6 +382,52 @@ class AsyncConversationalBrain:
             depth_mode_changed=result.depth_mode_changed,
         )
 
+    def diary_vault(self) -> str:
+        """The Obsidian vault for the diary: env wins, else the app's prefs."""
+        return (
+            self.diary.vault_path()
+            or load_prefs(self.settings.desktop_settings_path).obsidian_vault
+        )
+
+    async def _diary_reply(
+        self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
+    ) -> CommandResponse | None:
+        """Write today's Obsidian diary without calling a model.
+
+        Writing into the vault is a machine action, so only its owner (or
+        a single-user run) gets it — the same gate as routines.
+        """
+        if not is_diary_command(text) or not (user is None or user.is_owner):
+            return None
+        if not self.settings.diary:
+            reply = "O diário está desligado (FEAR_DIARY=false)."
+        else:
+            try:
+                result = await asyncio.to_thread(
+                    self.diary.write_today, scope, vault=self.diary_vault()
+                )
+            except OSError:
+                logger.exception("Could not write the Obsidian diary")
+                result = None
+                reply = "Não consegui escrever o diário no vault. Confere a pasta do Obsidian."
+            else:
+                if result is None:
+                    reply = (
+                        "Ainda não sei onde fica seu vault do Obsidian. "
+                        "Escolhe a pasta em Configurações → App e pede de novo."
+                    )
+                elif result.entries == 0:
+                    reply = "Diário de hoje criado, mas ainda sem nada registrado nas conversas."
+                else:
+                    noun = "registro" if result.entries == 1 else "registros"
+                    reply = (
+                        f"Diário de hoje atualizado no Obsidian: "
+                        f"{result.entries} {noun} em Diário F.E.A.R."
+                    )
+        await self._remember(text, speaker, "diary", scope)
+        self._record_turn(history_key, text, reply)
+        return CommandResponse(reply=reply, speaker=speaker, remembered=True)
+
     async def _instant_reply(
         self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
     ) -> str | None:
@@ -417,6 +469,9 @@ class AsyncConversationalBrain:
         )
         if routine_reply is not None:
             return routine_reply
+        diary_reply = await self._diary_reply(clean_text, clean_speaker, scope, history_key, user)
+        if diary_reply is not None:
+            return diary_reply
         instant_reply = await self._instant_reply(
             clean_text, clean_speaker, scope, history_key, user
         )
@@ -569,6 +624,9 @@ class AsyncConversationalBrain:
             return StreamSession(
                 [], _single_chunk(routine_reply.reply), routine_reply.depth_mode_changed
             )
+        diary_reply = await self._diary_reply(clean_text, clean_speaker, scope, history_key, user)
+        if diary_reply is not None:
+            return StreamSession([], _single_chunk(diary_reply.reply))
         instant_reply = await self._instant_reply(
             clean_text, clean_speaker, scope, history_key, user
         )

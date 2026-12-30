@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # Heartbeat pre-warnings (reminder/commitment starting soon), at most
     # one per 45 minutes and never in quiet hours; see fear/heartbeat.py.
     heartbeat: bool = Field(True, validation_alias="FEAR_HEARTBEAT")
+    # Automatic Obsidian diary (fear/diary.py): tonight's note writes itself
+    # from 21h with the panel open, "escreve o diário de hoje" any time.
+    diary: bool = Field(True, validation_alias="FEAR_DIARY")
     session_max_age_days: int = Field(30, validation_alias="FEAR_SESSION_MAX_AGE_DAYS", ge=1)
     # When set, /auth/register requires this code (closed / invite-only signup).
     invite_code: str = Field("", validation_alias="FEAR_INVITE_CODE")

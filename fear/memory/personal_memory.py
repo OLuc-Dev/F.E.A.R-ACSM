@@ -387,6 +387,38 @@ class PersonalMemory:
 
         return build_memory_graph(items, limit=capped)
 
+    def memories_between(
+        self, user_id: str, start: float, end: float
+    ) -> list[PersonalMemoryResult]:
+        """One owner's memories stated in ``[start, end)``, oldest first.
+
+        Powers the Obsidian diary (fear/diary.py). Scoped like the graph:
+        the Chroma ``where`` asks only for this user's memories and every
+        row's metadata is re-checked in Python. An empty ``user_id`` means
+        the single-user run and matches only unowned memories — never a
+        signed-in user's.
+        """
+        if end <= start:
+            return []
+        raw = self._collection.get(
+            where={"user_id": user_id} if user_id else None,
+            include=["documents", "metadatas"],
+        )
+        documents = raw.get("documents", []) or []
+        metadatas = raw.get("metadatas", []) or []
+        ids = raw.get("ids", []) or []
+        results: list[PersonalMemoryResult] = []
+        for index, document in enumerate(documents):
+            metadata = metadatas[index] if index < len(metadatas) else {}
+            if str((metadata or {}).get("user_id") or "") != user_id:
+                continue  # belt and braces: never trust the filter alone
+            memory_id = str(ids[index]) if index < len(ids) else ""
+            result = self._result_from_document(str(document), metadata, None, memory_id)
+            if start <= result.timestamp < end:
+                results.append(result)
+        results.sort(key=lambda item: item.timestamp)
+        return results
+
     def _recent(
         self,
         where: dict[str, Any] | None,

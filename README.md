@@ -109,6 +109,14 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   conversa. Segue o modo proativo do olhar: *fala* fala, *sussurro* só
   mostra, *silencioso* nem avisa. Pra desligar, `FEAR_HEARTBEAT=false` no
   `.env`.
+- **Diário automático no Obsidian**: com o vault configurado, ele escreve
+  sozinho a nota do dia em `Diário F.E.A.R./AAAA-MM-DD.md` a partir das 21h
+  (painel aberto) — o que você contou nas conversas, os lembretes que pediu
+  e o que mais rolou, em ordem de horário, sem chamar modelo nenhum. A
+  qualquer hora, "escreve o diário de hoje" atualiza na hora. Só o bloco
+  marcado dele é reescrito: o que você escrever fora dele na nota fica
+  intacto, e a nota não volta pra memória como se fosse nota sua. Pra
+  desligar, `FEAR_DIARY=false` no `.env`.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de
