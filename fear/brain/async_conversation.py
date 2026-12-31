@@ -48,6 +48,7 @@ from fear.memory.personal_memory import (
     PersonalMemoryResult,
     normalize_memory_text,
 )
+from fear.private_mode import PrivateModeService
 from fear.reminders import ReminderService, ReminderStore
 from fear.routines import RoutineService
 
@@ -219,6 +220,7 @@ class AsyncConversationalBrain:
         reminders: ReminderStore | None = None,
         instant_commands: InstantLocalCommands | None = None,
         routines: RoutineService | None = None,
+        private_mode: PrivateModeService | None = None,
     ) -> None:
         self.settings = settings
         self.memory = memory
@@ -240,6 +242,10 @@ class AsyncConversationalBrain:
         # from the day's memories; the vault is resolved per write so a
         # settings-panel change applies without a restart.
         self.diary = DiaryService(memory)
+        # Private mode ("modo privado"): while on, _remember persists nothing.
+        self.private_mode = private_mode or PrivateModeService(
+            settings.desktop_settings_path
+        )
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -356,6 +362,22 @@ class AsyncConversationalBrain:
             reply=reply, speaker=speaker, remembered=False, depth_mode_changed=mode
         )
 
+    def _private_reply(
+        self, text: str, speaker: str, history_key: str, user: UserContext | None
+    ) -> CommandResponse | None:
+        """Handle a private-mode command without calling a model.
+
+        Intercepted before every other handler and never persisted itself:
+        toggling privacy must not leave a trace in memory. It acts on this
+        machine's memory, so only its owner (or a single-user run) gets it —
+        the same gate as routines.
+        """
+        reply = self.private_mode.handle(text, allow_machine=user is None or user.is_owner)
+        if reply is None:
+            return None
+        self._record_turn(history_key, text, reply)
+        return CommandResponse(reply=reply, speaker=speaker, remembered=False)
+
     async def _routine_reply(
         self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
     ) -> CommandResponse | None:
@@ -373,12 +395,12 @@ class AsyncConversationalBrain:
             return None
         if user is None and result.depth_mode_changed:
             self._depth_mode = cast(DepthMode, result.depth_mode_changed)
-        await self._remember(text, speaker, "routine", scope)
+        remembered = await self._remember(text, speaker, "routine", scope)
         self._record_turn(history_key, text, result.reply)
         return CommandResponse(
             reply=result.reply,
             speaker=speaker,
-            remembered=True,
+            remembered=remembered,
             depth_mode_changed=result.depth_mode_changed,
         )
 
@@ -399,6 +421,14 @@ class AsyncConversationalBrain:
         """
         if not is_diary_command(text) or not (user is None or user.is_owner):
             return None
+        if self.private_mode.enabled():
+            # Not recording is the whole point of the mode: no diary either.
+            reply = (
+                "Modo privado ligado: não vou escrever o diário agora. "
+                "Desliga o modo privado e pede de novo."
+            )
+            self._record_turn(history_key, text, reply)
+            return CommandResponse(reply=reply, speaker=speaker, remembered=False)
         if not self.settings.diary:
             reply = "O diário está desligado (FEAR_DIARY=false)."
         else:
@@ -424,13 +454,13 @@ class AsyncConversationalBrain:
                         f"Diário de hoje atualizado no Obsidian: "
                         f"{result.entries} {noun} em Diário F.E.A.R."
                     )
-        await self._remember(text, speaker, "diary", scope)
+        remembered = await self._remember(text, speaker, "diary", scope)
         self._record_turn(history_key, text, reply)
-        return CommandResponse(reply=reply, speaker=speaker, remembered=True)
+        return CommandResponse(reply=reply, speaker=speaker, remembered=remembered)
 
     async def _instant_reply(
         self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
-    ) -> str | None:
+    ) -> tuple[str, bool] | None:
         """Answer an instant local command, or None to keep conversing.
 
         Volume/app commands act on this machine, so only its owner (or a
@@ -439,9 +469,9 @@ class AsyncConversationalBrain:
         reply = self.instant.handle(text, allow_machine=user is None or user.is_owner)
         if reply is None:
             return None
-        await self._remember(text, speaker, "instant", scope)
+        remembered = await self._remember(text, speaker, "instant", scope)
         self._record_turn(history_key, text, reply)
-        return reply
+        return reply, remembered
 
     async def process_command(
         self,
@@ -461,6 +491,9 @@ class AsyncConversationalBrain:
 
         scope = user.user_id if user else ""
         history_key = user.user_id if user else clean_speaker
+        private_reply = self._private_reply(clean_text, clean_speaker, history_key, user)
+        if private_reply is not None:
+            return private_reply
         depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
         if depth_reply is not None:
             return depth_reply
@@ -476,7 +509,8 @@ class AsyncConversationalBrain:
             clean_text, clean_speaker, scope, history_key, user
         )
         if instant_reply is not None:
-            return CommandResponse(reply=instant_reply, speaker=clean_speaker, remembered=True)
+            reply, remembered = instant_reply
+            return CommandResponse(reply=reply, speaker=clean_speaker, remembered=remembered)
         plan = self._plan(clean_text, history_key, user, spoken)
         chosen = (
             user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
@@ -493,29 +527,29 @@ class AsyncConversationalBrain:
                 calendar=self.calendar if owns_machine else None,
                 name=clean_speaker if clean_speaker not in ("", "user") else "",
             )
-            await self._remember(clean_text, clean_speaker, "briefing", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "briefing", scope)
             self._record_turn(history_key, clean_text, briefing)
-            return CommandResponse(reply=briefing, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=briefing, speaker=clean_speaker, remembered=remembered)
 
         reminder_reply = self.reminders.handle(clean_text, scope)
         if reminder_reply is not None:
-            await self._remember(clean_text, clean_speaker, "reminder", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "reminder", scope)
             self._record_turn(history_key, clean_text, reminder_reply)
-            return CommandResponse(reply=reminder_reply, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=reminder_reply, speaker=clean_speaker, remembered=remembered)
 
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
         if music_reply:
-            await self._remember(clean_text, clean_speaker, "music", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "music", scope)
             self._record_turn(history_key, clean_text, music_reply)
-            return CommandResponse(reply=music_reply, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=music_reply, speaker=clean_speaker, remembered=remembered)
 
         calendar_summary = await self._try_calendar(clean_text) if owns_machine else ""
         # Without a model, hand back the raw agenda; with one, F.E.A.R. phrases it below.
         if calendar_summary and not candidates:
-            await self._remember(clean_text, clean_speaker, "calendar", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "calendar", scope)
             self._record_turn(history_key, clean_text, calendar_summary)
-            return CommandResponse(reply=calendar_summary, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=calendar_summary, speaker=clean_speaker, remembered=remembered)
 
         (
             speaker_facts,
@@ -530,17 +564,17 @@ class AsyncConversationalBrain:
                 if user is not None
                 else self._fallback_reply(clean_text, clean_speaker, speaker_facts)
             )
-            await self._remember(clean_text, clean_speaker, "conversation", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "conversation", scope)
             self._record_turn(history_key, clean_text, fallback)
-            return CommandResponse(reply=fallback, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=fallback, speaker=clean_speaker, remembered=remembered)
 
         if not model:
             fallback = (
                 "OpenRouter is configured, but no chat model is set. Pick a model when ready."
             )
-            await self._remember(clean_text, clean_speaker, "conversation", scope)
+            remembered = await self._remember(clean_text, clean_speaker, "conversation", scope)
             self._record_turn(history_key, clean_text, fallback)
-            return CommandResponse(reply=fallback, speaker=clean_speaker, remembered=True)
+            return CommandResponse(reply=fallback, speaker=clean_speaker, remembered=remembered)
 
         # Context/model lookups may have taken seconds: do not attach an old gaze.
         visual_attention = fresh_visual_attention(visual_attention)
@@ -564,14 +598,14 @@ class AsyncConversationalBrain:
         if not failed:
             reply = trim_to_budget(reply, plan.budget)
 
-        await self._remember(clean_text, clean_speaker, "conversation", scope)
+        remembered = await self._remember(clean_text, clean_speaker, "conversation", scope)
         # A response can quote screen content. Keep that response out of persistent
         # memory for an attended turn; the normal rolling dialogue still works.
         if reply and not failed and visual_attention is None:
             await self._remember(reply, "fear", "assistant_reply", scope)
 
         self._record_turn(history_key, clean_text, reply)
-        return CommandResponse(reply=reply, speaker=clean_speaker, remembered=True)
+        return CommandResponse(reply=reply, speaker=clean_speaker, remembered=remembered)
 
     @staticmethod
     def _consulted_ids(*groups: list[PersonalMemoryResult]) -> list[str]:
@@ -612,6 +646,9 @@ class AsyncConversationalBrain:
 
         scope = user.user_id if user else ""
         history_key = user.user_id if user else clean_speaker
+        private_reply = self._private_reply(clean_text, clean_speaker, history_key, user)
+        if private_reply is not None:
+            return StreamSession([], _single_chunk(private_reply.reply))
         depth_reply = self._depth_command_reply(clean_text, clean_speaker, history_key, user)
         if depth_reply is not None:
             return StreamSession(
@@ -631,7 +668,7 @@ class AsyncConversationalBrain:
             clean_text, clean_speaker, scope, history_key, user
         )
         if instant_reply is not None:
-            return StreamSession([], _single_chunk(instant_reply))
+            return StreamSession([], _single_chunk(instant_reply[0]))
         plan = self._plan(clean_text, history_key, user, spoken)
         chosen = (
             user.chat_model if user and user.chat_model else self.settings.openrouter_chat_model
@@ -889,12 +926,23 @@ class AsyncConversationalBrain:
             self._failed(candidate, failure, failures, blocked)
         return explain(failures, chosen), True
 
-    async def _remember(self, text: str, speaker: str, source: str, user_id: str = "") -> None:
-        """Persist a memory; a storage failure must not break the conversation."""
+    async def _remember(self, text: str, speaker: str, source: str, user_id: str = "") -> bool:
+        """Persist a memory; a storage failure must not break the conversation.
+
+        The single gate every conversational write passes through: with
+        private mode on ("modo privado") nothing is persisted, and the
+        caller learns so from the return value. Actions asked for in the
+        turn (a reminder, music) already happened elsewhere — only the
+        memory of them is withheld.
+        """
+        if self.private_mode.enabled():
+            return False
         try:
             await asyncio.to_thread(self.memory.add_memory, text, speaker, source, user_id)
         except Exception:
             logger.exception("Failed to persist memory (speaker=%s, source=%s)", speaker, source)
+            return False
+        return True
 
     async def _gather_context(
         self, text: str, speaker: str, user_id: str = ""

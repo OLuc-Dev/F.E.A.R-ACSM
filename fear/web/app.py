@@ -55,6 +55,7 @@ from fear.library.reference_library import ReferenceLibrary
 from fear.logging_config import configure_logging
 from fear.memory.embedding import LocalEmbedding
 from fear.memory.personal_memory import PersonalMemory
+from fear.private_mode import PrivateModeService
 from fear.reminders import ReminderStore
 from fear.routines import RoutineService
 from fear.web.ratelimit import RateLimiter
@@ -160,6 +161,19 @@ class ProactiveModeUpdate(BaseModel):
     """The panel's manual proactive choice, recorded for routines to restore."""
 
     mode: str
+
+
+class PrivateModeResponse(BaseModel):
+    """Response body for GET/POST /private-mode: whether private mode
+    ("modo privado" — nothing recorded to memory) is on."""
+
+    enabled: bool
+
+
+class PrivateModeUpdate(BaseModel):
+    """The panel chip toggling private mode on or off."""
+
+    enabled: bool
 
 
 class ForgetRequest(BaseModel):
@@ -696,6 +710,8 @@ def start_obsidian_watcher(application: FastAPI, vault_path: str) -> None:
         speaker=os.getenv("OBSIDIAN_SPEAKER", "fear_user"),
         user_id=vault_owner_id,
         state_file=Path(settings.chroma_path).expanduser().parent / "obsidian_state.json",
+        # Private mode pauses indexing: nothing new enters memory while on.
+        paused=lambda: load_prefs(settings.desktop_settings_path).private_mode,
     )
     watcher.start()
     state.obsidian_watcher = watcher
@@ -1331,12 +1347,14 @@ async def heartbeat_claim(
     # even with the heartbeat pre-warnings turned off.
     brain = getattr(request.app.state, "brain", None)
     if settings.diary and brain is not None and await _is_owner(user, store, settings):
-        try:
-            await asyncio.to_thread(
-                brain.diary.maybe_write_tonight, user.id, vault=brain.diary_vault()
-            )
-        except Exception:
-            logger.exception("Could not write tonight's Obsidian diary")
+        # Private mode: the diary is a recording too, so tonight's note waits.
+        if not await asyncio.to_thread(brain.private_mode.enabled):
+            try:
+                await asyncio.to_thread(
+                    brain.diary.maybe_write_tonight, user.id, vault=brain.diary_vault()
+                )
+            except Exception:
+                logger.exception("Could not write tonight's Obsidian diary")
     if not settings.heartbeat:
         return HeartbeatResponse(text="", enabled=False)
     calendar = getattr(request.app.state, "calendar", None)
@@ -1375,6 +1393,35 @@ async def routines_proactive(
     if not await asyncio.to_thread(routines.set_proactive_mode, payload.mode.strip().lower()):
         raise HTTPException(status_code=422, detail="Modo de avisos inválido.")
     return RoutineStateResponse(**await asyncio.to_thread(routines.state))
+
+
+@app.get("/private-mode", response_model=PrivateModeResponse)
+async def private_mode_state(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> PrivateModeResponse:
+    """Whether private mode is on, for the panel's chip.
+
+    The panel polls this while open: a mode switched by voice shows up here.
+    """
+    private_mode: PrivateModeService = request.app.state.brain.private_mode
+    return PrivateModeResponse(enabled=await asyncio.to_thread(private_mode.enabled))
+
+
+@app.post("/private-mode", response_model=PrivateModeResponse)
+async def private_mode_set(
+    payload: PrivateModeUpdate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+    settings: Settings = Depends(get_settings),
+) -> PrivateModeResponse:
+    """Flip private mode from the panel chip (owner only: it decides whether
+    this machine records anything to memory)."""
+    await _require_owner(user, store, settings, "Só o dono deste F.E.A.R. muda o modo privado.")
+    private_mode: PrivateModeService = request.app.state.brain.private_mode
+    enabled = await asyncio.to_thread(private_mode.set_enabled, payload.enabled)
+    return PrivateModeResponse(enabled=enabled)
 
 
 @app.get("/knowledge", response_model=KnowledgeListResponse)
