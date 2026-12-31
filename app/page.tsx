@@ -120,7 +120,9 @@ import {
 } from "@/lib/voice-id";
 import { loadLastBriefing, saveLastBriefing, shouldBrief, withVersionNote } from "@/lib/briefing";
 import { ReminderChip } from "@/components/ui/reminder-chip";
+import { PrivateModeChip } from "@/components/ui/private-mode-chip";
 import { RoutineChip } from "@/components/ui/routine-chip";
+import { usePrivateMode } from "@/lib/private-mode";
 import { useRoutine } from "@/lib/routines";
 import { saveProactiveModeRemote } from "@/lib/api";
 import type { DueReminder } from "@/lib/api";
@@ -566,6 +568,9 @@ export default function HomePage() {
   useEffect(() => setProactiveMode(loadProactiveMode()), []);
   // Named routines ("modo trabalho/foco/descanso") switch by voice on the
   // server; the panel follows the proactive mode they set and shows a chip.
+  // Private mode ("modo privado") switches by voice on the server; the
+  // panel polls it so the chip always shows whether anything is recorded.
+  const privateMode = usePrivateMode({ active: Boolean(user) && pageVisible });
   const routineLabel = useRoutine({
     active: Boolean(user) && pageVisible,
     onProactive: (mode) => {
@@ -1030,6 +1035,7 @@ export default function HomePage() {
       {gaze.calibration && <GazeCalibration state={gaze.calibration} onCancel={gaze.cancelCalibration} />}
       <ReminderChip next={nextReminder} />
       <RoutineChip label={routineLabel} />
+      <PrivateModeChip enabled={privateMode.enabled} onToggle={privateMode.setEnabled} />
       <MacOSDock
         apps={fearApps}
         onAppClick={(appId) => {

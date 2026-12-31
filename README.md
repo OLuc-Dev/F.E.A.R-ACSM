@@ -117,6 +117,18 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   marcado dele é reescrito: o que você escrever fora dele na nota fica
   intacto, e a nota não volta pra memória como se fosse nota sua. Pra
   desligar, `FEAR_DIARY=false` no `.env`.
+- **Modo privado**: fala "modo privado" (ou "não grava nada") e, enquanto
+  estiver ligado, nada da conversa vai pra memória nem pro diário — nem o
+  que você fala, nem as respostas dele, nem comandos e briefing; a conversa
+  segue só na sessão, e o chip violeta no painel ("Modo privado — nada é
+  gravado") fica visível o tempo todo. "Desliga o modo privado" (ou "pode
+  gravar de novo", ou clicar no chip) volta ao normal, sem gravar
+  retroativamente o que foi dito no privado; "você está gravando?" confere
+  o estado. Lembretes e timers pedidos no privado continuam funcionando
+  (são ações, não memória), o diário da noite não é escrito enquanto ele
+  estiver ligado, e notas novas do vault não entram na memória nesse
+  período. O modo sobrevive a fechar e reabrir o app. Só o dono liga e
+  desliga.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de

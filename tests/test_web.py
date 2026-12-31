@@ -25,6 +25,7 @@ from fear.memory.graph import MemoryGraph
 from fear.memory.graph import MemoryGraphEdge as GraphEdge
 from fear.memory.graph import MemoryGraphNode as GraphNode
 from fear.memory.personal_memory import PersonalMemoryResult
+from fear.private_mode import PrivateModeService
 from fear.reminders import ReminderStore
 from fear.web import app as app_module
 from fear.web.app import (
@@ -1430,3 +1431,54 @@ def test_heartbeat_claim_requires_auth_and_respects_the_switch(
     app.dependency_overrides[get_settings] = lambda: Settings(heartbeat=False)
     body = client.post("/heartbeat/claim", json={}, headers=headers).json()
     assert body == {"text": "", "enabled": False}
+
+
+def test_private_mode_endpoints_owner_only(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = PrivateModeService(tmp_path / "desktop.json")
+    monkeypatch.setattr(app.state, "brain", SimpleNamespace(private_mode=service), raising=False)
+    assert client.get("/private-mode").status_code == 401
+    _, headers = _register(client)  # the owner
+    assert client.get("/private-mode", headers=headers).json() == {"enabled": False}
+    body = client.post("/private-mode", json={"enabled": True}, headers=headers).json()
+    assert body == {"enabled": True}
+    assert service.enabled()
+    assert client.get("/private-mode", headers=headers).json() == {"enabled": True}
+    # A non-owner can see the chip state but never flip the switch.
+    _, other_headers = _register(client, email="outra@example.com")
+    assert client.get("/private-mode", headers=other_headers).json() == {"enabled": True}
+    response = client.post("/private-mode", json={"enabled": False}, headers=other_headers)
+    assert response.status_code == 403
+    assert service.enabled()
+
+
+def test_heartbeat_poll_skips_the_diary_in_private_mode(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app.dependency_overrides[get_reminders] = lambda: ReminderStore()
+    app.dependency_overrides[get_heartbeat] = lambda: HeartbeatStore()
+
+    async def fake_claim(*args: object, **kwargs: object) -> str:
+        return ""
+
+    monkeypatch.setattr(app_module, "claim_heartbeat", fake_claim)
+    service = PrivateModeService(tmp_path / "desktop.json")
+    diary_calls: list[str] = []
+    brain = SimpleNamespace(
+        private_mode=service,
+        diary=SimpleNamespace(
+            maybe_write_tonight=lambda user_id, vault="": diary_calls.append(user_id)
+        ),
+        diary_vault=lambda: str(tmp_path),
+    )
+    monkeypatch.setattr(app.state, "brain", brain, raising=False)
+    _, headers = _register(client)
+
+    service.set_enabled(True)
+    client.post("/heartbeat/claim", json={}, headers=headers)
+    assert diary_calls == []  # private: tonight's note is not written
+
+    service.set_enabled(False)
+    client.post("/heartbeat/claim", json={}, headers=headers)
+    assert len(diary_calls) == 1

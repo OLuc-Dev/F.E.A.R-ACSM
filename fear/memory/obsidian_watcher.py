@@ -25,6 +25,10 @@ def _no_owner() -> str:
     return ""
 
 
+def _never_paused() -> bool:
+    return False
+
+
 class ObsidianMarkdownHandler(FileSystemEventHandler):
     """Watchdog handler that indexes new or modified Markdown files."""
 
@@ -37,6 +41,7 @@ class ObsidianMarkdownHandler(FileSystemEventHandler):
         debounce_seconds: float = 1.0,
         user_id: Callable[[], str] = _no_owner,
         vault_root: Path | None = None,
+        paused: Callable[[], bool] = _never_paused,
     ) -> None:
         self.memory = memory
         self.speaker = speaker
@@ -45,6 +50,9 @@ class ObsidianMarkdownHandler(FileSystemEventHandler):
         # Resolved per note, so notes indexed after the owner signs up are theirs.
         self.user_id = user_id
         self.vault_root = vault_root
+        # Private mode ("modo privado"): while paused, notes are not indexed
+        # into memory at all. Checked per note, so toggling applies at once.
+        self.paused = paused
         self._last_indexed_at: dict[Path, float] = {}
         self._logger = logging.getLogger(self.__class__.__name__)
 
@@ -86,6 +94,8 @@ class ObsidianMarkdownHandler(FileSystemEventHandler):
 
     def index_markdown_file(self, path: Path) -> None:
         """Read a Markdown file, split it into paragraphs, and store each paragraph."""
+        if self.paused():
+            return
         raw_text = path.read_text(encoding="utf-8", errors="ignore")
         if is_fear_diary(raw_text):
             return  # F.E.A.R.'s own diary: indexing it would feed memory back
@@ -139,6 +149,7 @@ class ObsidianWatcher:
         source: str = "obsidian",
         user_id: Callable[[], str] = _no_owner,
         state_file: str | Path | None = None,
+        paused: Callable[[], bool] = _never_paused,
     ) -> None:
         self.vault_path = Path(vault_path).expanduser().resolve()
         self.memory = memory
@@ -148,6 +159,7 @@ class ObsidianWatcher:
         # Remembers when each vault was last scanned, so a restart only reads
         # the notes written in the meantime instead of embedding the vault again.
         self.state_file = Path(state_file) if state_file is not None else None
+        self.paused = paused
         self._observer: BaseObserver | None = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -196,8 +208,10 @@ class ObsidianWatcher:
         handler = self._handler()
         indexed = 0
         for path in iter_markdown_files(self.vault_path):
-            if self._stop_event.is_set():
-                return indexed  # interrupted: don't record a scan that didn't finish
+            if self._stop_event.is_set() or self.paused():
+                # Interrupted (or private mode): don't record a scan that
+                # didn't finish, so the notes index once it can run again.
+                return indexed
             try:
                 if path.stat().st_mtime <= since:
                     continue
@@ -234,6 +248,7 @@ class ObsidianWatcher:
             source=self.source,
             user_id=self.user_id,
             vault_root=self.vault_path,
+            paused=self.paused,
         )
 
     def _run(self) -> None:

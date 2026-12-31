@@ -417,6 +417,25 @@ export async function saveProactiveModeRemote(mode: string): Promise<void> {
   await postJson("/routines/proactive", { mode });
 }
 
+export interface PrivateModeState {
+  enabled: boolean;
+}
+
+// Private mode ("modo privado"): while on, the server records nothing to
+// memory or the diary. Polled while the panel is open, so a mode switched
+// by voice shows on the chip.
+export async function getPrivateMode(): Promise<PrivateModeState> {
+  const response = await apiFetch("/private-mode");
+  if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status);
+  return (await response.json()) as PrivateModeState;
+}
+
+// Flip private mode from the panel chip (owner only on the server).
+export async function setPrivateMode(enabled: boolean): Promise<PrivateModeState> {
+  const response = await postJson("/private-mode", { enabled });
+  return (await response.json()) as PrivateModeState;
+}
+
 export async function resetConversation(): Promise<void> {
   await postJson("/conversation/reset", {});
 }

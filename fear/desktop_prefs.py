@@ -30,6 +30,9 @@ class DesktopPrefs:
     proactive_mode: str = ""
     routine_previous_depth_mode: str = ""
     routine_previous_proactive_mode: str = ""
+    # Private mode ("modo privado", fear/private_mode.py): while on, nothing
+    # from the conversation is persisted to memory or the diary.
+    private_mode: bool = False
 
 
 def load_prefs(path: str | Path) -> DesktopPrefs:
@@ -47,6 +50,7 @@ def load_prefs(path: str | Path) -> DesktopPrefs:
         proactive_mode=str(raw.get("proactive_mode", "") or ""),
         routine_previous_depth_mode=str(raw.get("routine_previous_depth_mode", "") or ""),
         routine_previous_proactive_mode=str(raw.get("routine_previous_proactive_mode", "") or ""),
+        private_mode=bool(raw.get("private_mode", False)),
     )
 
 
