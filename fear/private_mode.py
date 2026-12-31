@@ -104,10 +104,7 @@ class PrivateModeService:
             return None
         if command.action == "status":
             if self.enabled():
-                return (
-                    "Modo privado ligado — não estou gravando nada "
-                    "na memória nem no diário."
-                )
+                return "Modo privado ligado — não estou gravando nada na memória nem no diário."
             return "Modo privado desligado — estou gravando normalmente na memória."
         if command.action == "enable":
             if self.enabled():

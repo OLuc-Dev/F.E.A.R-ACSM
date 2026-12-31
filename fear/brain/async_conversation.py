@@ -243,9 +243,7 @@ class AsyncConversationalBrain:
         # settings-panel change applies without a restart.
         self.diary = DiaryService(memory)
         # Private mode ("modo privado"): while on, _remember persists nothing.
-        self.private_mode = private_mode or PrivateModeService(
-            settings.desktop_settings_path
-        )
+        self.private_mode = private_mode or PrivateModeService(settings.desktop_settings_path)
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -535,7 +533,9 @@ class AsyncConversationalBrain:
         if reminder_reply is not None:
             remembered = await self._remember(clean_text, clean_speaker, "reminder", scope)
             self._record_turn(history_key, clean_text, reminder_reply)
-            return CommandResponse(reply=reminder_reply, speaker=clean_speaker, remembered=remembered)
+            return CommandResponse(
+                reply=reminder_reply, speaker=clean_speaker, remembered=remembered
+            )
 
         owns_machine = user is None or user.is_owner
         music_reply = await self._try_music(clean_text) if owns_machine else ""
@@ -549,7 +549,9 @@ class AsyncConversationalBrain:
         if calendar_summary and not candidates:
             remembered = await self._remember(clean_text, clean_speaker, "calendar", scope)
             self._record_turn(history_key, clean_text, calendar_summary)
-            return CommandResponse(reply=calendar_summary, speaker=clean_speaker, remembered=remembered)
+            return CommandResponse(
+                reply=calendar_summary, speaker=clean_speaker, remembered=remembered
+            )
 
         (
             speaker_facts,
