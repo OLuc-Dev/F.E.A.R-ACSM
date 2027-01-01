@@ -175,6 +175,19 @@ def test_forget_for_user_refuses_unowned_and_missing(memory: PersonalMemory) -> 
     assert [r.text for r in memory.recent_for_user("A")] == ["nota sem dono"]
 
 
+def test_forget_unowned_deletes_only_unowned(memory: PersonalMemory) -> None:
+    # The single-user forget-by-voice path: unowned memories go, a signed-in
+    # user's never do, and missing ids report False.
+    legacy_id = memory.add_memory("nota sem dono", speaker="x", source="conversation")
+    owned_id = memory.add_memory("nota da Ana", speaker="Ana", source="conversation", user_id="A")
+
+    assert memory.forget_unowned(owned_id) is False
+    assert [r.text for r in memory.recent_for_user("A")] == ["nota da Ana"]  # intact
+    assert memory.forget_unowned("no-such-id") is False
+    assert memory.forget_unowned(legacy_id) is True
+    assert memory.forget_unowned(legacy_id) is False  # already gone
+
+
 def test_recent_for_user_can_exclude_assistant_replies(memory: PersonalMemory) -> None:
     memory.add_memory("o que o usuário disse", speaker="Ana", source="conversation", user_id="A")
     memory.add_memory(

@@ -41,6 +41,7 @@ from fear.briefing import build_briefing, is_briefing_request
 from fear.config import Settings
 from fear.desktop_prefs import load_prefs
 from fear.diary import DiaryService, is_diary_command
+from fear.forget_memory import ForgetMemoryService
 from fear.instant_commands import InstantLocalCommands
 from fear.library.reference_library import ReferenceLibrary
 from fear.memory.personal_memory import (
@@ -221,6 +222,7 @@ class AsyncConversationalBrain:
         instant_commands: InstantLocalCommands | None = None,
         routines: RoutineService | None = None,
         private_mode: PrivateModeService | None = None,
+        forget_memory: ForgetMemoryService | None = None,
     ) -> None:
         self.settings = settings
         self.memory = memory
@@ -244,6 +246,9 @@ class AsyncConversationalBrain:
         self.diary = DiaryService(memory)
         # Private mode ("modo privado"): while on, _remember persists nothing.
         self.private_mode = private_mode or PrivateModeService(settings.desktop_settings_path)
+        # Forget by voice ("esquece o que você sabe sobre X"): two-step,
+        # owner-only, over the same personal memory store.
+        self.forget_memory = forget_memory or ForgetMemoryService(memory)
         self.client: AsyncOpenAI | None = None
         # Per-user OpenRouter clients (BYO key), cached by the key itself so a
         # changed key transparently yields a fresh client. LRU-bounded.
@@ -359,6 +364,31 @@ class AsyncConversationalBrain:
         return CommandResponse(
             reply=reply, speaker=speaker, remembered=False, depth_mode_changed=mode
         )
+
+    async def _forget_reply(
+        self, text: str, speaker: str, scope: str, history_key: str, user: UserContext | None
+    ) -> CommandResponse | None:
+        """Handle a forget-by-voice turn without calling a model.
+
+        Checked before every other handler, private mode included: while a
+        deletion proposal is pending, the next turn must be its explicit
+        confirmation, so any other utterance abandons the proposal instead
+        of letting it linger behind another command. Only the owner (or a
+        single-user run) gets it — the same gate as routines. The turn is
+        never persisted and never enters the rolling dialogue window, so
+        the forgotten topic is not written back into memory, the diary or
+        the model's session context by the act of forgetting it.
+        """
+        reply = await asyncio.to_thread(
+            self.forget_memory.handle,
+            text,
+            key=history_key,
+            scope=scope,
+            allow=user is None or user.is_owner,
+        )
+        if reply is None:
+            return None
+        return CommandResponse(reply=reply, speaker=speaker, remembered=False)
 
     def _private_reply(
         self, text: str, speaker: str, history_key: str, user: UserContext | None
@@ -489,6 +519,9 @@ class AsyncConversationalBrain:
 
         scope = user.user_id if user else ""
         history_key = user.user_id if user else clean_speaker
+        forget_reply = await self._forget_reply(clean_text, clean_speaker, scope, history_key, user)
+        if forget_reply is not None:
+            return forget_reply
         private_reply = self._private_reply(clean_text, clean_speaker, history_key, user)
         if private_reply is not None:
             return private_reply
@@ -648,6 +681,9 @@ class AsyncConversationalBrain:
 
         scope = user.user_id if user else ""
         history_key = user.user_id if user else clean_speaker
+        forget_reply = await self._forget_reply(clean_text, clean_speaker, scope, history_key, user)
+        if forget_reply is not None:
+            return StreamSession([], _single_chunk(forget_reply.reply))
         private_reply = self._private_reply(clean_text, clean_speaker, history_key, user)
         if private_reply is not None:
             return StreamSession([], _single_chunk(private_reply.reply))

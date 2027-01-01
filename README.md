@@ -129,6 +129,14 @@ em `%LOCALAPPDATA%\FEAR` e não somem ao atualizar ou desinstalar.
   estiver ligado, e notas novas do vault não entram na memória nesse
   período. O modo sobrevive a fechar e reabrir o app. Só o dono liga e
   desliga.
+- **Esquece isso por voz**: fala "esquece o que você sabe sobre meu
+  endereço" (ou "apaga da memória o que você sabe sobre X", "esquece que
+  eu...") e ele lista as memórias que achou sobre o tema — no máximo 5,
+  só das suas conversas, nunca notas do Obsidian. Nada é apagado na hora:
+  só apaga se a próxima fala for "confirma, apaga"; "cancela", qualquer
+  outra fala ou deixar passar 2 minutos mantém tudo. "Esquece isso" sem
+  tema só pergunta o tema, e não existe apagar a memória toda de uma vez.
+  O pedido em si não é gravado na memória nem no diário. Só o dono apaga.
 - **Música sem configuração**: comandos como "pausa a música", as palmas e os
   gestos usam as teclas de mídia do Windows, então controlam o que estiver
   tocando (app do Spotify, YouTube no navegador, VLC…), sem conta de

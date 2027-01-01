@@ -266,6 +266,25 @@ class PersonalMemory:
             return False  # not the owner (or unowned) — never delete
         return self.forget(memory_id)
 
+    def forget_unowned(self, memory_id: str) -> bool:
+        """Delete a memory only if it has no owner; return whether it did.
+
+        The single-user counterpart of ``forget_for_user`` (which refuses an
+        empty caller id): a memory with any ``metadata.user_id`` belongs to
+        a signed-in user and is never deleted here, and a missing id or
+        missing metadata deletes nothing. Ownership is re-checked at delete
+        time, so a memory claimed after it was proposed survives.
+        """
+        if not memory_id:
+            return False
+        raw = self._collection.get(ids=[memory_id], include=["metadatas"])
+        metadatas = raw.get("metadatas") or []
+        if not metadatas or metadatas[0] is None:
+            return False  # no such memory, or ownership cannot be proven
+        if str(metadatas[0].get("user_id") or ""):
+            return False  # owned by a signed-in user — never delete
+        return self.forget(memory_id)
+
     def claim_unowned(self, user_id: str) -> int:
         """Attach every un-owned memory (no user_id) to a user; return the count.
 
